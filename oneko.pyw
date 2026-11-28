@@ -25,7 +25,7 @@ import urllib.request
 import zlib
 
 # --- Einstellungen ---------------------------------------------------------
-VERSION = "1.12"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
+VERSION = "1.13"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
 UPDATE_URL = "https://raw.githubusercontent.com/ReZYoshi/Oneko/main/"
 UPDATE_FILES = ["oneko.pyw", "oneko.gif", "LIES MICH.txt", "README.md"]
 UPDATE_EVERY_H = 6  # so oft im Hintergrund nach neuen Versionen schauen
@@ -1099,6 +1099,8 @@ class FancyMenu:
 
         yy = self.row(yy, "move", "✥", "Bett verschieben", n.start_move_bed)
         yy = self.row(yy, "reset", "↺", "Zurück nach oben rechts", n.reset_bed)
+        yy = self.seg(yy + 2 * u, "BETT", [(False, "Nur bei Bedarf"), (True, "Immer da")],
+                      bool(n.settings.get("bed_always")), lambda k: (n.set_bed_always(k), self.reopen()))  # fmt: skip
 
         yy = self.seg(yy + 2 * u, "FARBE", [("bed", "Bett"), ("cat", "Katze")], self.target, self.set_target)
         yy = self.wheel(yy)
@@ -1222,6 +1224,8 @@ class Neko:
 
         self.set_sprite("idle", 0)
         self.place()
+        if self.bed_wanted():
+            self.show_bed(True)  # "Bett immer da"
         self.root.after(FRAME_MS, self.tick)
         self.moving = False
         self.walking_low = False
@@ -1335,8 +1339,10 @@ class Neko:
         self.refresh_menu()
 
     def refresh_menu(self):
-        if self.fancy_menu.is_open():
-            self.fancy_menu.reopen()
+        fm = self.fancy_menu
+        # nicht mitten beim Ziehen im Farbkreis oder beim Namen-Tippen neu malen
+        if fm.is_open() and not fm.dragging and not getattr(fm, "vdrag", False) and not getattr(fm, "name_entry", None):
+            fm.reopen()
 
     def install_update(self):
         """Neue Dateien laden, pruefen, alte als .bak sichern, Katze neu starten.
@@ -1517,11 +1523,20 @@ class Neko:
         else:
             self.root.after(1500, self.hide_bed_if_unused)
 
+    def bed_wanted(self):
+        """Soll das Bett gerade zu sehen sein?"""
+        return self.mode == "home" or self.moving_bed or bool(self.settings.get("bed_always"))
+
+    def set_bed_always(self, on):
+        self.settings["bed_always"] = on
+        save_settings(self.settings)
+        self.show_bed(self.bed_wanted() and not self.hidden)
+
     def hide_bed_if_unused(self):
         if self.fancy_menu.is_open():
             self.root.after(1500, self.hide_bed_if_unused)  # Menue noch offen: Vorschau lassen
             return
-        if self.mode != "home" and not self.moving_bed:
+        if not self.bed_wanted():
             self.show_bed(False)
 
     def reset_bed(self):
@@ -1542,7 +1557,7 @@ class Neko:
     def go_follow(self):
         self.mode = "follow"
         self.arrived = False
-        if not self.moving_bed:
+        if not self.bed_wanted():
             self.show_bed(False)
         self.reset_idle()
         self.idle_time = 8  # kurz aufwachen und gucken, dann loslaufen
@@ -1722,7 +1737,7 @@ class Neko:
             self.hidden = hide
             # SW_HIDE = 0, SW_SHOWNOACTIVATE = 4
             _user32.ShowWindow(self.hwnd, 0 if hide else 4)
-            if self.mode == "home" or self.moving_bed:
+            if self.bed_wanted():
                 self.show_bed(not hide)
         if hide:
             self.moving = False
@@ -1782,6 +1797,10 @@ class Neko:
                     self.boost = 1.0  # aus dem Stand: Anlauf nehmen
                 self.moving = True  # das eigentliche Laufen macht move_loop (fluessig)
 
+        status = (self.mode, self.arrived)
+        if status != getattr(self, "_status", None):
+            self._status = status
+            self.refresh_menu()  # z. B. "laeuft zum Koerbchen" -> "schlaeft im Koerbchen"
         self.root.after(FRAME_MS, self.tick)
 
     @staticmethod
