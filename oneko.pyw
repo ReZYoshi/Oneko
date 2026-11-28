@@ -575,7 +575,7 @@ class FancyMenu:
         pbg = self.img(bx, by, pn, "pipette")
         self.icon(bx + ps / 2, by + ps / 2, "pipette", "✎", UI["text"], 10, "pipette")
         self.hover("pipette", pbg, pn, ph)
-        c.tag_bind("pipette", "<Button-1>", lambda e: self.start_pipette())
+        c.tag_bind("pipette", "<Button-1>", lambda e: self.pipette_done() if self.picking else self.start_pipette())
         cx, cy = w / 2, y + pad + R
         self.img(cx - R, cy - R, color_wheel(d, UI["border"], 2.0 * u), "wheel")
         self.wheel_geo = (cx, cy, R)
