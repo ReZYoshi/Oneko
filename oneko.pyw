@@ -13,6 +13,7 @@ import math
 import os
 import random
 import re
+import shutil
 import time
 import base64
 import struct
@@ -26,7 +27,7 @@ import urllib.request
 import zlib
 
 # --- Einstellungen ---------------------------------------------------------
-VERSION = "1.15"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
+VERSION = "1.16"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
 UPDATE_URL = "https://raw.githubusercontent.com/ReZYoshi/Oneko/main/"
 UPDATE_FILES = ["oneko.pyw", "oneko.gif", "LIES MICH.txt", "README.md"]
 UPDATE_EVERY_H = 6  # so oft im Hintergrund nach neuen Versionen schauen
@@ -67,7 +68,12 @@ PET_WINDOW = 1.2  # ... innerhalb von so vielen Sekunden
 HEART_COLORS = ("#ff5c8a", "#a3164a", "#ffd0de")  # Herz, Umriss, Glanz
 MAX_SAVED_COLORS = 6  # so viele Lieblingsfarben passen unter den Farbkreis
 HEART_COOLDOWN = 0.5  # Sekunden zwischen zwei Herzchen beim Streicheln
-SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "oneko_settings.json")
+# Einstellungen liegen im Windows-Ordner fuer Programmdaten (%APPDATA%\Oneko),
+# egal wo oneko.pyw liegt oder von wo die Katze gestartet wird
+SETTINGS_FILE = os.path.join(
+    os.environ.get("APPDATA") or os.path.dirname(os.path.abspath(__file__)), "Oneko", "oneko_settings.json"
+)
+DEFAULT_SETTINGS_FILE = SETTINGS_FILE
 
 # Position der Bilder im Sprite-Bild (Spalte, Zeile), wie in oneko.js
 # Katze anpassen (im Menue): Groesse und Tempo
@@ -249,7 +255,38 @@ def on_some_monitor(x, y):
     return bool(_user32.MonitorFromPoint(wt.POINT(int(x), int(y)), 0))  # MONITOR_DEFAULTTONULL
 
 
+def desktop_dir():
+    try:
+        buf = ctypes.create_unicode_buffer(260)
+        ctypes.windll.shell32.SHGetFolderPathW(None, 0x10, None, 0, buf)  # CSIDL_DESKTOPDIRECTORY
+        return buf.value or None
+    except Exception:
+        return None
+
+
+def move_old_settings():
+    """Fruehere Versionen speicherten neben oneko.pyw (oder landeten auf dem
+    Desktop): solche Dateien einmal nach %APPDATA%/Oneko umziehen."""
+    places = [os.path.dirname(os.path.abspath(__file__)), os.getcwd(), desktop_dir()]
+    for folder in places:
+        if not folder:
+            continue
+        old = os.path.join(folder, "oneko_settings.json")
+        if os.path.normcase(os.path.abspath(old)) == os.path.normcase(SETTINGS_FILE) or not os.path.isfile(old):
+            continue
+        try:
+            if not os.path.exists(SETTINGS_FILE):
+                os.makedirs(os.path.dirname(SETTINGS_FILE), exist_ok=True)
+                shutil.move(old, SETTINGS_FILE)
+            else:
+                os.remove(old)  # alte Kopie, die neue liegt schon in %APPDATA%
+        except Exception:
+            pass
+
+
 def load_settings():
+    if SETTINGS_FILE == DEFAULT_SETTINGS_FILE:  # (Tests nutzen eine eigene Datei)
+        move_old_settings()
     try:
         with open(SETTINGS_FILE, encoding="utf-8") as f:
             data = json.load(f)
@@ -260,6 +297,7 @@ def load_settings():
 
 def save_settings(data):
     try:
+        os.makedirs(os.path.dirname(SETTINGS_FILE), exist_ok=True)
         with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
     except Exception:
@@ -1348,7 +1386,10 @@ class FancyMenu:
         # Kopfzeile zum Verschieben (Drag & Drop)
         self.head = (bx - 4 * u, yy - 6 * u)
         if new:
+            self.vdrag = False
             c.bind("<Button-1>", self.drag_start, add="+")
+            c.bind("<B1-Motion>", self.b1_motion)
+            c.bind("<ButtonRelease-1>", self.b1_release)
 
         yy = self.settings_body(yy) if settings_page else self.main_body(yy, food)
         h = int(yy + 8 * u)
