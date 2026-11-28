@@ -25,7 +25,7 @@ import urllib.request
 import zlib
 
 # --- Einstellungen ---------------------------------------------------------
-VERSION = "1.6"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
+VERSION = "1.7"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
 UPDATE_URL = "https://raw.githubusercontent.com/ReZYoshi/Oneko/main/"
 UPDATE_FILES = ["oneko.pyw", "oneko.gif", "LIES MICH.txt", "README.md"]
 UPDATE_EVERY_H = 6  # so oft im Hintergrund nach neuen Versionen schauen
@@ -270,8 +270,8 @@ def draw_bed(scale, theme):
     def in_hole(x, y):
         return in_body(x, y) and inside(hole, x, y)
 
-    back = tk.PhotoImage(width=W * scale, height=H * scale)
-    front = tk.PhotoImage(width=W * scale, height=H * scale)
+    back = tk.PhotoImage(width=round(W * scale), height=round(H * scale))
+    front = tk.PhotoImage(width=round(W * scale), height=round(H * scale))
     for y in range(H):
         for x in range(W):
             if not in_body(x, y):
@@ -293,7 +293,7 @@ def draw_bed(scale, theme):
                     c = rim_dark
             else:
                 c = glow if not in_body(x, y - 2) else rim  # hinterer Rand
-            box = (x * scale, y * scale, (x + 1) * scale, (y + 1) * scale)
+            box = (round(x * scale), round(y * scale), round((x + 1) * scale), round((y + 1) * scale))
             back.put(c, to=box)
             if is_front:
                 front.put(c, to=box)
@@ -1246,6 +1246,12 @@ class Neko:
             frames[name] = imgs
         self.tinted = sheet
         self.frames, self.size = frames, size
+        self.bs = self.scale * f  # Bett waechst mit der Katze
+        if getattr(self, "bed_back", None) is not None:
+            self.bw, self.bh = round(BED_W * self.bs), round(BED_H * self.bs)
+            self.paint_bed()
+            if self.bed_visible:
+                self.show_bed(True)
         if self.hwnd is not None:
             self.root.geometry(f"{size}x{size}")
             self.current = None
@@ -1370,7 +1376,8 @@ class Neko:
 
     def bed_topleft(self, hx, hy):
         # Katze liegt im Bett: ihr unterer Rand sitzt auf Bett-Zeile 18
-        return int(hx - self.bw // 2), int(hy + self.base // 2 - 18 * self.scale)
+        # (Zeile 18 liegt immer auf derselben Hoehe, egal wie gross Katze/Bett sind)
+        return int(hx - self.bw // 2), int(hy + self.base // 2 - 18 * self.bs)
 
     def make_overlay(self):
         win = tk.Toplevel(self.root)
@@ -1386,7 +1393,7 @@ class Neko:
         return win, lab
 
     def make_bed(self):
-        self.bw, self.bh = BED_W * self.scale, BED_H * self.scale
+        self.bw, self.bh = round(BED_W * self.bs), round(BED_H * self.bs)
         self.bed_back, self.bed_back_label = self.make_overlay()
         self.bed_front, self.bed_front_label = self.make_overlay()
         self.bed_back_hwnd = None
@@ -1395,7 +1402,7 @@ class Neko:
         self.paint_bed()
 
     def paint_bed(self):
-        back, front = draw_bed(self.scale, theme_for(self.settings.get("color", "Lila")))
+        back, front = draw_bed(self.bs, theme_for(self.settings.get("color", "Lila")))
         self.bed_imgs = (back, front)
         self.bed_back_label.config(image=back)
         self.bed_front_label.config(image=front)
@@ -1465,7 +1472,7 @@ class Neko:
             return
         px, py = self.root.winfo_pointerxy()
         # Maus auf die Kissen-Mitte (Bett-Zeile 9) legen
-        hx, hy = px, py - (self.base // 2 - 9 * self.scale)
+        hx, hy = px, py - (self.base // 2 - 9 * self.bs)
         self.settings["bed"] = [int(hx), int(hy)]
         x, y = self.bed_topleft(hx, hy)
         for h in (self.bed_back_hwnd, self.bed_front_hwnd):
