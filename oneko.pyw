@@ -25,7 +25,7 @@ import urllib.request
 import zlib
 
 # --- Einstellungen ---------------------------------------------------------
-VERSION = "1.5"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
+VERSION = "1.6"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
 UPDATE_URL = "https://raw.githubusercontent.com/ReZYoshi/Oneko/main/"
 UPDATE_FILES = ["oneko.pyw", "oneko.gif", "LIES MICH.txt", "README.md"]
 UPDATE_EVERY_H = 6  # so oft im Hintergrund nach neuen Versionen schauen
@@ -1028,7 +1028,7 @@ class FancyMenu:
     def open(self, x, y, exact=False, rebuild=False):
         n, u = self.n, self.u
         self.dragging = False
-        self.w = w = int(248 * u)
+        self.w = w = int(272 * u)
         new = not (rebuild and self.win is not None)
         if new:
             self.close()
@@ -1121,7 +1121,7 @@ class FancyMenu:
         yy = self.row(yy, "power", "✕", "Beenden", n.root.destroy, danger=True)
         info = {"available": "Update da!", "current": "aktuell", "error": up.get("msg", "kein Update-Check möglich"),
                 "checking": "suche …", "installing": "lädt …"}.get(up.get("state"), "")  # fmt: skip
-        c.create_text(w / 2, yy + 4 * u, text=f"Version {VERSION}  ·  {info}  ·  neu prüfen", fill=UI["muted"],
+        c.create_text(w / 2, yy + 4 * u, text=f"Version {VERSION}  ·  " + (f"{info}  ·  " if info else "") + "neu prüfen", fill=UI["muted"],
                       font=(self.font_text, 7), tags="vercheck")  # fmt: skip
         c.tag_bind("vercheck", "<Enter>", lambda e: c.itemconfig("vercheck", fill=UI["text"]))
         c.tag_bind("vercheck", "<Leave>", lambda e: c.itemconfig("vercheck", fill=UI["muted"]))
