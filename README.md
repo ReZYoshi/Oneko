@@ -6,6 +6,7 @@ Eine kleine Pixel-Katze, die deinem Mauszeiger über den Desktop folgt.
 - Eigenes Körbchen: Rechtsklick → „Geh in dein Bett“, dort schläft sie, bis du sie mit „Komm mit“ wieder holst
 - Streicheln: Maus über der stillen oder schlafenden Katze hin und her wischen → Herzchen
 - Körbchen verschiebbar, Farbe frei per Farbkreis oder Pipette (Farbe vom Bildschirm), Lieblingsfarben speichern, Position wird gespeichert
+- Katze anpassen: Fellfarbe (Farbkreis/Pipette), Größe S–XL, Tempo und eigener Name
 - Versteckt sich automatisch bei Vollbild-Spielen und bei Roblox
 - Mehrere Monitore und Windows-Skalierung werden unterstützt
 - Nur Python-Standardbibliothek, keine Installation von Paketen nötig

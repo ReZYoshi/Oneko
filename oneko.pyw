@@ -53,6 +53,12 @@ HEART_COOLDOWN = 0.5  # Sekunden zwischen zwei Herzchen beim Streicheln
 SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "oneko_settings.json")
 
 # Position der Bilder im Sprite-Bild (Spalte, Zeile), wie in oneko.js
+# Katze anpassen (im Menue): Groesse und Tempo
+CAT_SIZES = {"S": 0.75, "M": 1.0, "L": 1.5, "XL": 2.0}
+CAT_SPEEDS = {"Langsam": 0.6, "Normal": 1.0, "Schnell": 1.6}
+DEFAULT_NAME = "Oneko"
+MAX_NAME = 16
+
 SPRITES = {
     "idle": [(3, 3)],
     "alert": [(7, 3)],
@@ -477,6 +483,33 @@ def color_wheel(d, border, bw):
     return img
 
 
+def tinted_sheet(sheet, fur):
+    """Katzenbild umfaerben: weisses Fell -> fur. Bei dunklem Fell wird der
+    schwarze Rand hell, sonst sieht man die Katze nicht mehr."""
+    fur = (fur or "#ffffff").lower()
+    if fur == "#ffffff":
+        return sheet
+    r, g, b = hex_to_rgb(fur)
+    dark = 0.3 * r + 0.59 * g + 0.11 * b < 0.3
+    line = mix(fur, "#ffffff", 0.6) if dark else None
+    out = tk.PhotoImage(width=sheet.width(), height=sheet.height())
+    out.tk.call(out, "copy", sheet)
+    rows = sheet.tk.splitlist(sheet.tk.call(sheet, "data", "-background", "#ff00fe"))
+    for y, row in enumerate(rows):
+        px = sheet.tk.splitlist(row)
+        x, n = 0, len(px)
+        while x < n:
+            c = px[x]
+            if c == "#ffffff" or (line and c == "#000000"):
+                x0 = x
+                while x < n and px[x] == c:
+                    x += 1
+                out.put(fur if c == "#ffffff" else line, to=(x0, y, x, y + 1))
+            else:
+                x += 1
+    return out
+
+
 def pick_font(*names):
     fams = set(tkfont.families())
     for n in names:
@@ -487,6 +520,7 @@ def pick_font(*names):
 
 # Moderne Windows-Symbole (Segoe Fluent Icons / Segoe MDL2 Assets)
 ICONS = {
+    "edit": "\ue70f",
     "close": "",
     "move": "",
     "reset": "",
@@ -506,6 +540,7 @@ class FancyMenu:
         self.win = None
         self.picking = False
         self.pip_wins = []
+        self.target = "bed"  # Farbkreis faerbt "bed" oder "cat"
         self.u = neko.root.winfo_fpixels("1i") / 96
         self.font = pick_font("Segoe UI Variable Display", "Segoe UI")
         self.font_text = pick_font("Segoe UI Variable Text", "Segoe UI")
@@ -517,6 +552,7 @@ class FancyMenu:
 
     def close(self):
         self.stop_pipette()
+        self.name_entry = None
         if self.win is not None:
             self.win.destroy()
             self.win = None
@@ -557,6 +593,78 @@ class FancyMenu:
         c.tag_bind(tag, "<Button-1>", lambda e: self.run(action))
         return y + h + 6 * u
 
+    # Farbe fuer Bett oder Katze ------------------------------------------------
+    def cur_color(self):
+        if self.target == "cat":
+            return self.n.settings.get("cat_color", "#ffffff")
+        return base_color(self.n.settings.get("color", "Lila"))
+
+    def apply_color(self, col, save=True):
+        if self.target == "cat":
+            self.n.set_cat_color(col, save=save)
+        else:
+            self.n.set_bed_color(col, save=save)
+
+    def set_target(self, t):
+        self.target = t
+        self.reopen()
+
+    def seg(self, y, label, options, current, on_pick):
+        """Beschriftung links, rechts eine Pillen-Leiste zum Auswaehlen."""
+        u, c, w = self.u, self.c, self.w
+        h = 26 * u
+        c.create_text(18 * u, y + h / 2, text=label, anchor="w", fill=UI["muted"],
+                      font=(self.font_text, 8, "bold"))  # fmt: skip
+        tx1, tx2 = 80 * u, w - 14 * u
+        self.img(tx1, y, shape(tx2 - tx1, h, h / 2, UI["card"]))
+        pw = (tx2 - tx1 - 4 * u) / len(options)
+        for i, (key, text) in enumerate(options):
+            px = tx1 + 2 * u + i * pw
+            tag = f"seg{int(y)}_{i}"
+            if key == current:
+                im = shape(pw, h - 4 * u, (h - 4 * u) / 2, None, grad=(UI["accent1"], UI["accent2"]))
+                self.img(px, y + 2 * u, im, tag)
+                col = "#ffffff"
+            else:
+                normal = shape(pw, h - 4 * u, (h - 4 * u) / 2, UI["card"])
+                hot = shape(pw, h - 4 * u, (h - 4 * u) / 2, UI["card_hover"])
+                bg = self.img(px, y + 2 * u, normal, tag)
+                self.hover(tag, bg, normal, hot)
+                col = UI["text"]
+            c.create_text(px + pw / 2, y + h / 2, text=text, fill=col, font=(self.font_text, 8, "bold"), tags=tag)
+            c.tag_bind(tag, "<Button-1>", lambda e, k=key: on_pick(k))
+        return y + h + 8 * u
+
+    # Name aendern -------------------------------------------------------------
+    def edit_name(self):
+        u, c, n = self.u, self.c, self.n
+        if getattr(self, "name_entry", None) is not None:
+            return
+        var = tk.StringVar(value=n.settings.get("name", DEFAULT_NAME))
+        e = tk.Entry(c, textvariable=var, font=(self.font, 14, "bold"), bg=UI["card"], fg=UI["text"],
+                     insertbackground=UI["text"], relief="flat", bd=0, highlightthickness=1,
+                     highlightcolor=UI["border"], highlightbackground=UI["border"])  # fmt: skip
+        c.create_window(16 * u, 12 * u, window=e, anchor="nw", width=self.w - 80 * u, height=30 * u)
+        self.name_entry = e
+
+        def done(save):
+            if self.name_entry is None:
+                return
+            self.name_entry = None
+            name = var.get().strip()[:MAX_NAME] or DEFAULT_NAME
+            e.destroy()
+            if save:
+                n.settings["name"] = name
+                save_settings(n.settings)
+            self.reopen()
+
+        e.bind("<Return>", lambda ev: done(True))
+        e.bind("<Escape>", lambda ev: done(False))
+        e.bind("<FocusOut>", lambda ev: done(True))
+        self.win.focus_force()
+        e.focus_set()
+        e.select_range(0, "end")
+
     # Farbkreis ----------------------------------------------------------------
     def wheel(self, y):
         u, c, w = self.u, self.c, self.w
@@ -580,7 +688,7 @@ class FancyMenu:
         self.img(cx - R, cy - R, color_wheel(d, UI["border"], 2.0 * u), "wheel")
         self.wheel_geo = (cx, cy, R)
         # Markierung auf der aktuellen Farbe
-        cur = base_color(self.n.settings.get("color", "Lila"))
+        cur = self.cur_color()
         hh, ss, _ = colorsys.rgb_to_hsv(*hex_to_rgb(cur))
         self.marker_d = int(20 * u)
         self.cur_marker = self.marker_img(cur)  # Referenz halten, sonst raeumt Python das Bild weg
@@ -615,14 +723,14 @@ class FancyMenu:
         self.move_marker(cx + dx, cy + dy)
         self.cur_marker = self.marker_img(col)  # Referenz halten
         self.c.itemconfig(self.marker, image=self.cur_marker)
-        self.n.set_bed_color(col, save=release)
+        self.apply_color(col, save=release)
 
     # Gespeicherte Farben ------------------------------------------------------
     def swatches(self, y):
         """Gespeicherte Farben: + speichert die aktuelle, Klick waehlt, Rechtsklick loescht."""
         u, c, n = self.u, self.c, self.n
         saved = n.settings.get("saved_colors", [])
-        current = base_color(n.settings.get("color", "Lila"))
+        current = self.cur_color()
         d, gap = 26 * u, 8 * u
         x = 16 * u
         normal = shape(d, d, d / 2, UI["tile"], border=UI["border"], bw=1.2 * u)
@@ -754,7 +862,7 @@ class FancyMenu:
         """Linksklick: Farbe in den Farbkreis und aufs Bett, Pipette bleibt an.
         Speichern geht danach selbst mit +."""
         if self.pip_color:
-            self.n.set_bed_color(self.pip_color, save=True)
+            self.apply_color(self.pip_color, save=True)
             self.reopen()
 
     def pipette_done(self):
@@ -773,7 +881,7 @@ class FancyMenu:
 
     def save_color(self):
         n = self.n
-        col = base_color(n.settings.get("color", "Lila"))
+        col = self.cur_color()
         saved = [s for s in n.settings.get("saved_colors", []) if s.lower() != col.lower()]
         saved.insert(0, col)
         n.settings["saved_colors"] = saved[:MAX_SAVED_COLORS]
@@ -781,7 +889,7 @@ class FancyMenu:
         self.reopen()
 
     def use_color(self, col):
-        self.n.set_bed_color(col, save=True)
+        self.apply_color(col, save=True)
         self.reopen()
 
     def delete_color(self, i):
@@ -804,13 +912,17 @@ class FancyMenu:
 
         self._reopen_job = self.n.root.after(1, do)
 
+    def after_edit(self):
+        self.moving = None
+        self.n.root.after(1, self.edit_name)
+
     # Fenster verschieben ------------------------------------------------------
     def in_head(self, e):
         hx, hy = self.head
         return e.y < hy and e.x < hx
 
     def drag_start(self, e):
-        if self.in_head(e):
+        if self.in_head(e) and "editname" not in self.c.gettags("current"):
             self.moving = (e.x_root, e.y_root, *self.pos)
         else:
             self.moving = None
@@ -854,7 +966,16 @@ class FancyMenu:
             status = "schläft im Körbchen  ·  z z z" if n.arrived else "läuft zum Körbchen …"
         else:
             status = "folgt deiner Maus"
-        c.create_text(18 * u, yy, text="Oneko", anchor="nw", fill=UI["text"], font=(self.font, 15, "bold"))
+        name = n.settings.get("name", DEFAULT_NAME)
+        nf = tkfont.Font(family=self.font, size=15, weight="bold")
+        c.create_text(18 * u, yy, text=name, anchor="nw", fill=UI["text"], font=nf)
+        self.name_font = nf
+        ex = 18 * u + nf.measure(name) + 14 * u
+        self.icon(ex, yy + 15 * u, "edit", "✎", UI["muted"], 9, "editname")
+        c.tag_bind("editname", "<Enter>", lambda e: c.itemconfig("editname", fill=UI["text"]))
+        c.tag_bind("editname", "<Leave>", lambda e: c.itemconfig("editname", fill=UI["muted"]))
+        c.tag_bind("editname", "<Double-Button-1>", lambda e: None)
+        c.tag_bind("editname", "<Button-1>", lambda e: self.after_edit())
         c.create_text(18 * u, yy + 28 * u, text=status, anchor="nw", fill=UI["muted"], font=(self.font_text, 9))
         # Schliessen-Knopf oben rechts
         cs = 30 * u
@@ -892,10 +1013,13 @@ class FancyMenu:
         yy = self.row(yy, "move", "✥", "Bett verschieben", n.start_move_bed)
         yy = self.row(yy, "reset", "↺", "Zurück nach oben rechts", n.reset_bed)
 
-        c.create_text(18 * u, yy + 8 * u, text="BETT-FARBE", anchor="w", fill=UI["muted"],
-                      font=(self.font_text, 8, "bold"))  # fmt: skip
-        yy = self.wheel(yy + 18 * u)
+        yy = self.seg(yy + 2 * u, "FARBE", [("bed", "Bett"), ("cat", "Katze")], self.target, self.set_target)
+        yy = self.wheel(yy)
         yy = self.swatches(yy)
+        yy = self.seg(yy, "GRÖSSE", [(k, k) for k in CAT_SIZES], n.settings.get("cat_size", "M"),
+                      lambda k: (n.set_cat_option("cat_size", k), self.reopen()))  # fmt: skip
+        yy = self.seg(yy, "TEMPO", [(k, k) for k in CAT_SPEEDS], n.settings.get("cat_speed", "Normal"),
+                      lambda k: (n.set_cat_option("cat_speed", k), self.reopen()))  # fmt: skip
 
         c.create_line(18 * u, yy, w - 18 * u, yy, fill="#3a3690")
         yy = self.row(yy + 10 * u, "power", "✕", "Beenden", n.root.destroy, danger=True)
@@ -947,27 +1071,22 @@ class Neko:
         if scale <= 0:
             scale = max(1, round(self.root.winfo_fpixels("1i") / 96))
         self.scale = scale
-        self.size = 32 * scale
-        self.speed = SPEED * scale
+        self.base = 32 * scale  # Katzen-Groesse "M" (Bett ist darauf abgestimmt)
 
         here = os.path.dirname(os.path.abspath(__file__))
-        sheet = tk.PhotoImage(file=os.path.join(here, "oneko.gif"))
-        self.frames = {}
-        for name, cells in SPRITES.items():
-            imgs = []
-            for cx, cy in cells:
-                img = tk.PhotoImage(width=self.size, height=self.size)
-                x0, y0 = cx * 32, cy * 32
-                img.tk.call(img, "copy", sheet, "-from", x0, y0, x0 + 32, y0 + 32, "-zoom", scale, scale)
-                imgs.append(img)
-            self.frames[name] = imgs
-        self.sheet = sheet
+        self.sheet = tk.PhotoImage(file=os.path.join(here, "oneko.gif"))
+        self.settings = load_settings()
+        self.mode = "follow"
+        self.arrived = False
+        self.hwnd = None
+        self.cur_sprite = ("idle", 0)
+        self._cat_job = None
+        self.build_cat()
 
         self.label = tk.Label(self.root, bg=KEY, bd=0, highlightthickness=0)
         self.label.pack()
 
         self.mode = "follow"  # "follow" = Maus folgen, "home" = zum Schlafplatz
-        self.settings = load_settings()
         self.moving_bed = False
         self.arrived = False
         self.hidden = False
@@ -994,6 +1113,58 @@ class Neko:
         self.place()
         self.root.after(FRAME_MS, self.tick)
 
+    # --- Katze anpassen (Fell, Groesse, Tempo) ---------------------------------
+    def build_cat(self):
+        self._cat_job = None
+        st = self.settings
+        f = CAT_SIZES.get(st.get("cat_size", "M"), 1.0)
+        self.speed = SPEED * self.scale * CAT_SPEEDS.get(st.get("cat_speed", "Normal"), 1.0)
+        z, sub = round(self.scale * f * 4), 4  # Zoom in Vierteln
+        g = math.gcd(z, sub)
+        z, sub = z // g, sub // g
+        size = 32 * z // sub
+        sheet = tinted_sheet(self.sheet, st.get("cat_color", "#ffffff"))
+        frames = {}
+        for name, cells in SPRITES.items():
+            imgs = []
+            for cx, cy in cells:
+                x0, y0 = cx * 32, cy * 32
+                big = tk.PhotoImage(width=32 * z, height=32 * z)
+                big.tk.call(big, "copy", sheet, "-from", x0, y0, x0 + 32, y0 + 32, "-zoom", z, z)
+                if sub > 1:
+                    img = tk.PhotoImage(width=size, height=size)
+                    img.tk.call(img, "copy", big, "-subsample", sub, sub)
+                else:
+                    img = big
+                imgs.append(img)
+            frames[name] = imgs
+        self.tinted = sheet
+        self.frames, self.size = frames, size
+        if self.hwnd is not None:
+            self.root.geometry(f"{size}x{size}")
+            self.current = None
+            self.set_sprite(*self.cur_sprite)
+            if self.mode == "home" and self.arrived:
+                self.x, self.y = self.home_target()
+            self.place(resize=True)
+
+    def set_cat_color(self, col, save=True):
+        self.settings["cat_color"] = col
+        if save:
+            save_settings(self.settings)
+        if not self._cat_job:  # beim Ziehen im Farbkreis nicht jedes Mal neu bauen
+            self._cat_job = self.root.after(40, self.build_cat)
+
+    def set_cat_option(self, key, value):
+        self.settings[key] = value
+        save_settings(self.settings)
+        self.build_cat()
+
+    def home_target(self):
+        # Katze liegt mit dem Bauch auf dem Kissen, egal wie gross sie ist
+        hx, hy = self.home_pos()
+        return hx, hy + (self.base - self.size) / 2
+
     # --- Schlafplatz (Bett) --------------------------------------------------
     def home_pos(self):
         pos = self.settings.get("bed")
@@ -1013,7 +1184,7 @@ class Neko:
 
     def bed_topleft(self, hx, hy):
         # Katze liegt im Bett: ihr unterer Rand sitzt auf Bett-Zeile 18
-        return int(hx - self.bw // 2), int(hy + self.size // 2 - 18 * self.scale)
+        return int(hx - self.bw // 2), int(hy + self.base // 2 - 18 * self.scale)
 
     def make_overlay(self):
         win = tk.Toplevel(self.root)
@@ -1108,7 +1279,7 @@ class Neko:
             return
         px, py = self.root.winfo_pointerxy()
         # Maus auf die Kissen-Mitte (Bett-Zeile 9) legen
-        hx, hy = px, py - (self.size // 2 - 9 * self.scale)
+        hx, hy = px, py - (self.base // 2 - 9 * self.scale)
         self.settings["bed"] = [int(hx), int(hy)]
         x, y = self.bed_topleft(hx, hy)
         for h in (self.bed_back_hwnd, self.bed_front_hwnd):
@@ -1174,7 +1345,7 @@ class Neko:
             vs = (0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight())
         return vs
 
-    def place(self):
+    def place(self, resize=False):
         # Direkt ueber Windows verschieben (Tk's geometry() bewegt rahmenlose
         # Fenster bei hoher Bildschirm-Skalierung nicht zuverlaessig).
         half = self.size // 2
@@ -1184,9 +1355,13 @@ class Neko:
             self.root.update()  # erst danach gibt es das echte Windows-Fenster
             self.hwnd = int(self.root.wm_frame(), 16)
         # HWND_TOPMOST = -1, SWP_NOSIZE | SWP_NOACTIVATE = 0x0001 | 0x0010
-        SetWindowPos(self.hwnd, -1, x, y, 0, 0, 0x0011)
+        if resize:
+            SetWindowPos(self.hwnd, -1, x, y, self.size, self.size, 0x0010)
+        else:
+            SetWindowPos(self.hwnd, -1, x, y, 0, 0, 0x0011)
 
     def set_sprite(self, name, frame):
+        self.cur_sprite = (name, frame)
         imgs = self.frames[name]
         img = imgs[frame % len(imgs)]
         if img is not self.current:
@@ -1341,7 +1516,7 @@ class Neko:
             # Katze und Bett regelmaessig wieder obenauf legen
             self.stack_windows()
         if self.mode == "home":
-            mx, my = self.home_pos()
+            mx, my = self.home_target()
         else:
             mx, my = self.root.winfo_pointerxy()
         dx = self.x - mx
