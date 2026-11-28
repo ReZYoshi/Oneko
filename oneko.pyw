@@ -425,6 +425,8 @@ class Neko:
 
     def stack_windows(self):
         """Katze vor dem Bett; liegt sie drin, kommt der Bett-Rand vor die Katze."""
+        if self.bed_visible:
+            self.raise_hwnd(self.bed_back_hwnd)
         if self.mode == "home" and self.arrived and not self.moving_bed:
             self.raise_hwnd(self.hwnd)
             self.raise_hwnd(self.bed_front_hwnd)
@@ -598,6 +600,10 @@ class Neko:
             return
 
         self.frame_count += 1
+        if self.frame_count % 3 == 0:
+            # Taskleiste & Co. schieben sich beim Anklicken nach vorne:
+            # Katze und Bett regelmaessig wieder obenauf legen
+            self.stack_windows()
         if self.mode == "home":
             mx, my = self.home_pos()
         else:
