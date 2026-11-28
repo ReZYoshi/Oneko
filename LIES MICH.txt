@@ -15,18 +15,34 @@ Oneko - eine kleine Katze, die deiner Maus folgt
    -> "Senden an" -> "Desktop (Verknuepfung erstellen)".
    Ab dann reicht ein Doppelklick auf dem Desktop.
 
-Rechtsklick auf die Katze:
-  - "Geh in dein Bett": sie rennt zu ihrem Koerbchen (am Anfang oben
-    rechts) und schlaeft dort, bis du sie wieder holst.
-  - "Bett verschieben": das Bett klebt an der Maus, Linksklick stellt
-    es ab. Die Position wird gespeichert.
-  - "Komm mit": sie wacht auf und folgt wieder deiner Maus.
+Rechtsklick auf die Katze oeffnet das Menue (Startseite):
+  - "Ab ins Koerbchen": sie rennt zu ihrem Koerbchen (am Anfang oben
+    rechts) und schlaeft dort, bis du sie mit "Komm mit" wieder holst.
+  - "Spielen": Die Spielmaus hat ihren Platz neben dem Bett (andere Seite
+    als der Napf). Die Katze holt sie, traegt sie ein Stueck raus, haut sie
+    ein paar Mal ein Stueck mit der Pfote weg und tapst hinterher. Danach bringt sie
+    die Maus zurueck an ihren Platz. Klick auf die Spielmaus geht auch.
+    Ist ihr langweilig, spielt sie ab und zu von selbst. Bewegst du die
+    Maus weit weg, raeumt sie erst auf und kommt dann zu dir.
+  - "Fuettern": fuellt den Napf neben dem Bett (reicht fuer 5 Mahlzeiten).
+    Alle 5 Minuten geht sie fressen. Ist der Napf leer, sitzt sie davor
+    und miaut, bis du ihn fuellst (auch Linksklick auf den Napf geht).
+  - "Einstellungen": Bett, Aussehen und Bewegung, sortiert.
   - "Beenden": Programm schliessen.
+  - "Bett verschieben" (in den Einstellungen): das Bett klebt an der Maus,
+    Linksklick stellt es ab. Die Position wird gespeichert.
+
+Namensschild: Maus kurz ueber die Katze halten, dann steht ihr Name da.
+Geheimtipp: Schreib "#hammer" in den Namen. Dann hast du in der Naehe der
+Katze einen Gummihammer: Linksklick auf die Katze macht sie kurz platt.
+"#hammer" wird im Namen nicht angezeigt; auf der Startseite kannst du den
+Hammer an- und ausschalten.
 
 Streicheln: Wenn die Katze still sitzt oder im Korb schlaeft, mit der
 Maus ein paar Mal schnell hin und her ueber sie wischen -> Herzchen!
 
-Rechtsklick aufs Bett: verschieben, Farbe mit dem Farbkreis aussuchen, zurueck nach oben rechts, Katze rufen.
+Rechtsklick aufs Bett oeffnet gleich die Einstellungen: verschieben, Farbe
+mit dem Farbkreis aussuchen, zurueck nach oben rechts.
 Pipette (Stift oben rechts am Farbkreis): Linksklick irgendwo auf den
 Bildschirm nimmt diese Farbe fuers Bett (beliebig oft), Rechtsklick/Esc
 schaltet die Pipette wieder aus. Gefaellt dir die Farbe, mit + speichern.

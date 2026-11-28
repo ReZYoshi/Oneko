@@ -8,6 +8,11 @@ Eine kleine Pixel-Katze, die deinem Mauszeiger über den Desktop folgt.
 - Körbchen verschiebbar, Farbe frei per Farbkreis oder Pipette (Farbe vom Bildschirm), Lieblingsfarben speichern, Position wird gespeichert
 - Katze anpassen: Fellfarbe (Farbkreis/Pipette), Größe S–XL, Tempo und eigener Name
 - Adaptiv-Tempo: weit weg von der Maus rennt sie schneller
+- Namensschild: Maus kurz über die Katze halten zeigt ihren Namen
+- Spielmaus: liegt neben dem Bett; die Katze holt sie, haut sie ein paar Mal mit der Pfote weg, jagt hinterher und bringt sie danach zurück
+- Futternapf neben dem Bett: Klick füllt ihn, alle 5 Minuten geht sie fressen; ist er leer, miaut sie
+- Geheimtipp: `#hammer` im Namen gibt dir einen Gummihammer (wird im Namen nicht angezeigt)
+- Menü mit Startseite (Körbchen, Spielen, Füttern, Hammer) und eigener Einstellungs-Seite
 - Update-Knopf im Menü: lädt neue Versionen direkt von GitHub (`version.txt` + `VERSION` in `oneko.pyw` hochzählen)
 - Versteckt sich automatisch bei Vollbild-Spielen und bei Roblox
 - Mehrere Monitore und Windows-Skalierung werden unterstützt

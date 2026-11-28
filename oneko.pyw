@@ -12,6 +12,7 @@ import json
 import math
 import os
 import random
+import re
 import time
 import base64
 import struct
@@ -25,7 +26,7 @@ import urllib.request
 import zlib
 
 # --- Einstellungen ---------------------------------------------------------
-VERSION = "1.14"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
+VERSION = "1.15"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
 UPDATE_URL = "https://raw.githubusercontent.com/ReZYoshi/Oneko/main/"
 UPDATE_FILES = ["oneko.pyw", "oneko.gif", "LIES MICH.txt", "README.md"]
 UPDATE_EVERY_H = 6  # so oft im Hintergrund nach neuen Versionen schauen
@@ -74,6 +75,20 @@ CAT_SIZES = {"S": 0.75, "M": 1.0, "L": 1.5, "XL": 2.0}
 CAT_SPEEDS = {"Langsam": 0.6, "Normal": 1.0, "Schnell": 1.6}
 DEFAULT_NAME = "Oneko"
 MAX_NAME = 16
+# Extras
+FOOD_MAX = 5  # so viele Mahlzeiten passen in den Napf
+FEED_EVERY = 300  # alle so viele Sekunden geht sie fressen (300 = 5 Minuten)
+FEED_RETRY = 60  # Napf leer: nach so vielen Sekunden schaut sie wieder nach
+EAT_TIME = 4.0  # so lange frisst sie (Sekunden)
+SAD_TIME = 15.0  # so lange miaut sie am leeren Napf
+FLAT_TIME = 2.5  # so lange bleibt sie nach dem Hammer platt
+TOY_KICK = 200  # Spielmaus: so schnell rutscht sie beim Tatzen-Stupser (Pixel/s vor Skalierung)
+TOY_FRICTION = 3.5  # ... und so schnell bremst sie wieder ab
+TOY_BATS = (3, 5)  # so oft haut sie die Maus weg, bevor sie sie zurueckbringt
+PLAY_OUT = 150  # so weit traegt sie die Maus vom Bett weg zum Spielen (Pixel vor Skalierung)
+PLAY_TIME = 25.0  # spaetestens dann raeumt sie auf (Sekunden)
+PLAY_IDLE = 60  # erst nach so vielen ruhigen Bildern (60 = 6 s) wird ihr langweilig ...
+PLAY_CHANCE = 250  # ... dann pro Bild 1:250, dass sie spielen geht (im Schnitt nach ca. 25 s)
 
 SPRITES = {
     "idle": [(3, 3)],
@@ -330,6 +345,115 @@ def draw_heart(px):
             img.put(c, to=(x * px, y * px, (x + 1) * px, (y + 1) * px))
     return img, w * px, h * px
 
+# --- Pixel-Bilder fuer Spielmaus, Napf, Hammer, Sternchen ---------------------
+def raster_image(w, h, px, fn, outline=OUTLINE):
+    """Pixel-Art aus einer Funktion fn(x, y) -> Farbe oder None, mit Umriss."""
+    pad = 1 if outline else 0
+    W, H = w + 2 * pad, h + 2 * pad
+    grid = {}
+    for y in range(h):
+        for x in range(w):
+            c = fn(x, y)
+            if c:
+                grid[(x + pad, y + pad)] = c
+    img = tk.PhotoImage(width=max(1, round(W * px)), height=max(1, round(H * px)))
+    for y in range(H):
+        for x in range(W):
+            c = grid.get((x, y))
+            if c is None and outline and any((x + a, y + b) in grid for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                c = outline
+            if c:
+                img.put(c, to=(round(x * px), round(y * px), round((x + 1) * px), round((y + 1) * px)))
+    return img
+
+
+def art_image(rows, colors, px, outline=OUTLINE):
+    return raster_image(len(rows[0]), len(rows), px, lambda x, y: colors.get(rows[y][x]), outline)
+
+
+TOY_ART = [
+    ".....pp......",
+    "....pPPp.....",
+    "..gggpp......",
+    ".gggggggg..t.",
+    "gegggggggg.t.",
+    "ngggggggggtt.",
+    ".hhhhhhhhh...",
+]
+TOY_COLORS = {"g": "#9aa3b5", "h": "#c9cfdb", "p": "#ff9fb8", "P": "#ffd0de", "e": "#231f33",
+              "n": "#ff5c8a", "t": "#ff9fb8"}  # fmt: skip
+STAR_ART = ["..Y..", ".YYY.", "YYWYY", ".YYY.", ".Y.Y."]
+STAR_COLORS = {"Y": "#ffd23f", "W": "#fff6c2"}
+
+
+def draw_toy(px, flip=False):
+    rows = [r[::-1] for r in TOY_ART] if flip else TOY_ART  # flip: schaut nach rechts
+    return art_image(rows, TOY_COLORS, px)
+
+
+def draw_bowl(px, food, theme):
+    """Futternapf in den Farben vom Bett; food = 0 (leer) bis FOOD_MAX."""
+    glow, rim, rim_dark, stripe, inner = theme
+    kib = ("#c47a3a", "#8a4a1c", "#e09a55")
+    rows = {2: (1, 15, 1), 1: (3, 13, 3), 0: (5, 11, 5)}  # Futter-Zeile: von, bis, ab wie viel Futter
+
+    def fn(x, y):
+        if y >= 3:  # Schuessel
+            inset = {3: 0, 4: 0, 5: 1, 6: 2}[y]
+            if x < inset or x >= 16 - inset:
+                return None
+            if y == 3:
+                return glow if 0 < x < 15 else rim
+            if y == 4:
+                return stripe if (x + 1) % 4 == 0 else rim
+            return rim_dark
+        a, b, need = rows[y]
+        if food <= 0:
+            return "#3a2a40" if y == 2 and 2 <= x < 14 else None  # leer: dunkel innen
+        if food < need or not (a <= x < b):
+            return None
+        if (y == 2 and food == 1 or y == 1 and food == 3) and x % 2:
+            return None  # nur noch ein paar Broeckchen
+        return kib[(x * 7 + y * 3) % 3]
+
+    return raster_image(16, 7, px, fn)
+
+
+HAMMER_N, HAMMER_PIVOT = 24, (20, 18)  # Bildgroesse und Griff-Ende (in Hammer-Pixeln)
+
+
+def _hammer_local(lx, ly):
+    if abs(lx) <= 5 and -17 <= ly <= -11:  # Kopf
+        if abs(lx) > 3.6:
+            return "#ffd23f"  # Gummi-Kappen
+        return "#ff8a8a" if ly < -15.8 else "#ff4d4d"
+    if abs(lx) <= 1.1 and -11 <= ly <= 0.5:  # Stiel
+        return "#7a4bd8" if ly > -4 else "#ffe28a"
+    return None
+
+
+def draw_hammer(px, angle):
+    """Gummihammer, um den Griff gedreht (angle in Grad, minus = nach links)."""
+    t = math.radians(angle)
+    cs, sn = math.cos(t), math.sin(t)
+    ox, oy = HAMMER_PIVOT
+
+    def fn(x, y):
+        X, Y = x + 0.5 - ox, y + 0.5 - oy
+        return _hammer_local(X * cs + Y * sn, -X * sn + Y * cs)
+
+    return raster_image(HAMMER_N, HAMMER_N, px, fn)
+
+
+def hammer_head(px, angle):
+    """Wo im Bild die Schlag-Seite vom Hammerkopf ist (in Bildschirm-Pixeln)."""
+    t = math.radians(angle)
+    cs, sn = math.cos(t), math.sin(t)
+    lx, ly = -5.0, -14.0
+    ox, oy = HAMMER_PIVOT
+    return (lx * cs - ly * sn + ox + 1) * px, (lx * sn + ly * cs + oy + 1) * px
+
+
 
 def make_click_through(hwnd):
     """Fenster ignoriert Mausklicks (fuer die Herzchen)."""
@@ -537,6 +661,8 @@ def pick_font(*names):
 # Moderne Windows-Symbole (Segoe Fluent Icons / Segoe MDL2 Assets)
 ICONS = {
     "edit": "\ue70f",
+    "settings": "\ue713",
+    "back": "\ue72b",
     "update": "\ue896",
     "close": "",
     "move": "",
@@ -591,7 +717,7 @@ class FancyMenu:
         self.c.tag_bind(tag, "<Enter>", lambda e: self.c.itemconfig(item, image=hot))
         self.c.tag_bind(tag, "<Leave>", lambda e: self.c.itemconfig(item, image=normal))
 
-    def row(self, y, icon_key, fallback, text, action, danger=False):
+    def row(self, y, icon_key, fallback, text, action, danger=False, close=True):
         u, c, w = self.u, self.c, self.w
         tag = f"row{int(y)}"
         x1, x2, h = 14 * u, w - 14 * u, 38 * u
@@ -607,8 +733,40 @@ class FancyMenu:
         c.create_text(tx + ts + 11 * u, y + h / 2, text=text, anchor="w", fill=col,
                       font=(self.font_text, 10, "bold" if danger else "normal"), tags=tag)  # fmt: skip
         self.hover(tag, bg, normal, hot)
-        c.tag_bind(tag, "<Button-1>", lambda e: self.run(action))
+        c.tag_bind(tag, "<Button-1>", lambda e: self.run(action) if close else action())
         return y + h + 6 * u
+
+    def tile(self, x, y, tw, th, image, label, sub, action, on=False):
+        """Grosser Schnell-Knopf auf der Startseite (Bild, Name, kleine Info)."""
+        u, c = self.u, self.c
+        tag = f"tile{int(x)}"
+        if on:
+            normal = shape(tw, th, 14 * u, UI["card"], border=UI["accent2"], bw=1.5 * u)
+        else:
+            normal = shape(tw, th, 14 * u, UI["card"])
+        hot = shape(tw, th, 14 * u, UI["card_hover"], border=UI["border"], bw=1.0 * u)
+        bg = self.img(x, y, normal, tag)
+        c.create_image(round(x + tw / 2), round(y + 25 * u), image=image, tags=tag)
+        c.create_text(x + tw / 2, y + th - 27 * u, text=label, fill=UI["text"],
+                      font=(self.font_text, 9, "bold"), tags=tag)  # fmt: skip
+        c.create_text(x + tw / 2, y + th - 12 * u, text=sub, fill=UI["accent1"] if on else UI["muted"],
+                      font=(self.font_text, 7), tags=tag)  # fmt: skip
+        self.hover(tag, bg, normal, hot)
+        c.tag_bind(tag, "<Button-1>", lambda e: action())
+
+    def section(self, y, title):
+        """Gruppen-Ueberschrift auf der Einstellungs-Seite."""
+        u, c, w = self.u, self.c, self.w
+        f = (self.font_text, 8, "bold")
+        c.create_text(18 * u, y + 8 * u, text=title, anchor="w", fill=UI["accent1"], font=f)
+        x = 18 * u + tkfont.Font(family=self.font_text, size=8, weight="bold").measure(title) + 8 * u
+        c.create_line(x, y + 8 * u, w - 18 * u, y + 8 * u, fill="#3a3690")
+        return y + 22 * u
+
+    def show_page(self, page):
+        self.stop_pipette()
+        self.page = page
+        self.reopen()
 
     # Farbe fuer Bett oder Katze ------------------------------------------------
     def cur_color(self):
@@ -1009,7 +1167,7 @@ class FancyMenu:
         return e.y < hy and e.x < hx
 
     def drag_start(self, e):
-        if self.in_head(e) and "editname" not in self.c.gettags("current"):
+        if self.in_head(e) and not {"editname", "back"} & set(self.c.gettags("current")):
             self.moving = (e.x_root, e.y_root, *self.pos)
         else:
             self.moving = None
@@ -1027,58 +1185,9 @@ class FancyMenu:
     def drag_end(self):
         self.moving = None
 
-    # Oeffnen ------------------------------------------------------------------
-    def open(self, x, y, exact=False, rebuild=False):
-        n, u = self.n, self.u
-        self.dragging = False
-        self.w = w = int(272 * u)
-        new = not (rebuild and self.win is not None)
-        if new:
-            self.close()
-            self.pos = (x, y)
-            win = tk.Toplevel(n.root)
-            win.overrideredirect(True)
-            win.attributes("-topmost", True)
-            c = tk.Canvas(win, width=w, height=10, highlightthickness=0, bd=0, bg=UI["bg_bottom"])
-            c.pack()
-            self.win, self.c = win, c
-        else:
-            # gleiches Fenster behalten, nur den Inhalt neu malen (kein Flackern)
-            win, c = self.win, self.c
-            c.delete("all")
-
-        # Kopf
-        yy = 16 * u
-        if n.mode == "home":
-            status = "schläft im Körbchen  ·  z z z" if n.arrived else "läuft zum Körbchen …"
-        else:
-            status = "folgt deiner Maus"
-        name = n.settings.get("name", DEFAULT_NAME)
-        nf = tkfont.Font(family=self.font, size=15, weight="bold")
-        c.create_text(18 * u, yy, text=name, anchor="nw", fill=UI["text"], font=nf)
-        self.name_font = nf
-        ex = 18 * u + nf.measure(name) + 14 * u
-        self.icon(ex, yy + 15 * u, "edit", "✎", UI["muted"], 9, "editname")
-        c.tag_bind("editname", "<Enter>", lambda e: c.itemconfig("editname", fill=UI["text"]))
-        c.tag_bind("editname", "<Leave>", lambda e: c.itemconfig("editname", fill=UI["muted"]))
-        c.tag_bind("editname", "<Double-Button-1>", lambda e: None)
-        c.tag_bind("editname", "<Button-1>", lambda e: self.after_edit())
-        c.create_text(18 * u, yy + 28 * u, text=status, anchor="nw", fill=UI["muted"], font=(self.font_text, 9))
-        # Schliessen-Knopf oben rechts
-        cs = 30 * u
-        bx, by = w - 14 * u - cs, 14 * u
-        cn = shape(cs, cs, 10 * u, UI["tile"])
-        ch = shape(cs, cs, 10 * u, UI["card_hover"], border=UI["border"], bw=1.0 * u)
-        cbg = self.img(bx, by, cn, "close")
-        self.icon(bx + cs / 2, by + cs / 2, "close", "✕", UI["text"], 9, "close")
-        self.hover("close", cbg, cn, ch)
-        c.tag_bind("close", "<Button-1>", lambda e: self.close())
-        yy += 58 * u
-        # Kopfzeile zum Verschieben (Drag & Drop)
-        self.head = (bx - 4 * u, yy - 6 * u)
-        if new:
-            c.bind("<Button-1>", self.drag_start, add="+")
-
+    # Startseite ----------------------------------------------------------------
+    def main_body(self, yy, food):
+        n, u, c, w = self.n, self.u, self.c, self.w
         # Hauptknopf mit Verlauf
         home = n.mode == "home"
         pw, ph = w - 28 * u, 42 * u
@@ -1095,29 +1204,34 @@ class FancyMenu:
         self.main_font = f
         self.hover("main", mbg, mn, mh)
         c.tag_bind("main", "<Button-1>", lambda e: self.run(n.go_follow if home else n.go_home))
-        yy += ph + 14 * u
+        yy += ph + 10 * u
 
-        yy = self.row(yy, "move", "✥", "Bett verschieben", n.start_move_bed)
-        yy = self.row(yy, "reset", "↺", "Zurück nach oben rechts", n.reset_bed)
-        yy = self.seg(yy + 2 * u, "BETT", [(False, "Nur bei Bedarf"), (True, "Immer da")],
-                      bool(n.settings.get("bed_always")), lambda k: (n.set_bed_always(k), self.reopen()))  # fmt: skip
+        # Schnell-Knoepfe: Spielen, Fuettern, (Hammer)
+        theme = theme_for(n.settings.get("color", "Lila"))
+        self.tile_imgs = {
+            "play": draw_toy(2.4 * u),
+            "food": draw_bowl(2.0 * u, food, theme),
+            "hammer": draw_hammer(1.25 * u, -40),
+        }
+        tiles = [
+            ("play", "Spielen", "spielt gerade" if n.activity == "play" else "holt ihre Maus",
+             lambda: self.run(n.play_now), n.activity == "play"),
+            ("food", "Füttern", f"Napf {food}/{FOOD_MAX}" if food else "Napf leer!",
+             lambda: (n.fill_bowl(), self.reopen()), food <= 0),
+        ]  # fmt: skip
+        if n.hammer_code():
+            on = n.hammer_on()
+            tiles.append(("hammer", "Hammer", "an" if on else "aus", lambda: (n.toggle_hammer(), self.reopen()), on))
+        gap = 8 * u
+        tw = (w - 28 * u - gap * (len(tiles) - 1)) / len(tiles)
+        th = 76 * u
+        for i, (key, label, sub, action, on) in enumerate(tiles):
+            self.tile(14 * u + i * (tw + gap), yy, tw, th, self.tile_imgs[key], label, sub, action, on)
+        yy += th + 10 * u
+        yy = self.row(yy, "settings", "⚙", "Einstellungen", lambda: self.show_page("settings"), close=False)
 
-        yy = self.seg(yy + 2 * u, "FARBE", [("bed", "Bett"), ("cat", "Katze")], self.target, self.set_target)
-        yy = self.wheel(yy)
-        yy = self.swatches(yy)
-        yy = self.seg(yy, "GRÖSSE", [(k, k) for k in CAT_SIZES], n.settings.get("cat_size", "M"),
-                      lambda k: (n.set_cat_option("cat_size", k), self.reopen()))  # fmt: skip
-        yy = self.seg(yy, "TEMPO", [(k, k) for k in CAT_SPEEDS], n.settings.get("cat_speed", "Normal"),
-                      lambda k: (n.set_cat_option("cat_speed", k), self.reopen()))  # fmt: skip
-
-        yy = self.seg(yy, "FPS", [("low", "Low (10)"), ("high", "High (60)")], n.settings.get("fps", "high"),
-                      lambda k: (n.set_cat_option("fps", k), self.reopen()))  # fmt: skip
-        yy = self.seg(yy, "ADAPTIV", [(False, "Aus"), (True, "An")],
-                      bool(n.settings.get("auto_speed", False)),
-                      lambda k: (n.set_cat_option("auto_speed", k), self.reopen()))  # fmt: skip
-
-        c.create_line(18 * u, yy, w - 18 * u, yy, fill="#3a3690")
-        yy += 10 * u
+        c.create_line(18 * u, yy + 2 * u, w - 18 * u, yy + 2 * u, fill="#3a3690")
+        yy += 12 * u
         up = n.update
         if up.get("state") == "available":
             yy = self.row(yy, "update", "⟳", f"Update auf v{up['remote']} installieren", n.install_update)
@@ -1133,7 +1247,110 @@ class FancyMenu:
         c.tag_bind("vercheck", "<Enter>", lambda e: c.itemconfig("vercheck", fill=UI["text"]))
         c.tag_bind("vercheck", "<Leave>", lambda e: c.itemconfig("vercheck", fill=UI["muted"]))
         c.tag_bind("vercheck", "<Button-1>", lambda e: n.check_update(manual=True, install=True))
-        yy += 16 * u
+        return yy + 16 * u
+
+    # Einstellungs-Seite (gruppiert) ---------------------------------------------
+    def settings_body(self, yy):
+        n, u = self.n, self.u
+        st = n.settings
+        yy = self.section(yy, "KÖRBCHEN & NAPF")
+        yy = self.row(yy, "move", "✥", "Bett verschieben", n.start_move_bed)
+        yy = self.row(yy, "reset", "↺", "Zurück nach oben rechts", n.reset_bed)
+        yy = self.seg(yy + 2 * u, "BETT", [(False, "Nur bei Bedarf"), (True, "Immer da")],
+                      bool(st.get("bed_always")), lambda k: (n.set_bed_always(k), self.reopen()))  # fmt: skip
+
+        yy = self.section(yy, "AUSSEHEN")
+        yy = self.seg(yy, "FARBE", [("bed", "Bett"), ("cat", "Katze")], self.target, self.set_target)
+        yy = self.wheel(yy)
+        yy = self.swatches(yy)
+        yy = self.seg(yy, "GRÖSSE", [(k, k) for k in CAT_SIZES], st.get("cat_size", "M"),
+                      lambda k: (n.set_cat_option("cat_size", k), self.reopen()))  # fmt: skip
+
+        yy = self.section(yy, "BEWEGUNG")
+        yy = self.seg(yy, "TEMPO", [(k, k) for k in CAT_SPEEDS], st.get("cat_speed", "Normal"),
+                      lambda k: (n.set_cat_option("cat_speed", k), self.reopen()))  # fmt: skip
+        yy = self.seg(yy, "ADAPTIV", [(False, "Aus"), (True, "An")], bool(st.get("auto_speed", False)),
+                      lambda k: (n.set_cat_option("auto_speed", k), self.reopen()))  # fmt: skip
+        yy = self.seg(yy, "FPS", [("low", "Low (10)"), ("high", "High (60)")], st.get("fps", "high"),
+                      lambda k: (n.set_cat_option("fps", k), self.reopen()))  # fmt: skip
+
+        return yy
+
+    # Oeffnen ------------------------------------------------------------------
+    def open(self, x, y, exact=False, rebuild=False, page=None):
+        n, u = self.n, self.u
+        self.dragging = False
+        self.w = w = int(272 * u)
+        new = not (rebuild and self.win is not None)
+        if new:
+            self.close()
+            self.pos = (x, y)
+            self.page = page or "main"
+            win = tk.Toplevel(n.root)
+            win.overrideredirect(True)
+            win.attributes("-topmost", True)
+            c = tk.Canvas(win, width=w, height=10, highlightthickness=0, bd=0, bg=UI["bg_bottom"])
+            c.pack()
+            self.win, self.c = win, c
+        else:
+            # gleiches Fenster behalten, nur den Inhalt neu malen (kein Flackern)
+            win, c = self.win, self.c
+            c.delete("all")
+
+        # Kopf
+        yy = 16 * u
+        settings_page = self.page == "settings"
+        food = int(n.settings.get("food", FOOD_MAX))
+        if n.flat_until:
+            status = "ist platt!  ·  gleich wieder fit"
+        elif n.activity == "eat":
+            status = "wartet am leeren Napf …" if n.at_target and food <= 0 else "geht fressen …"
+        elif n.activity == "play":
+            status = "spielt mit der Maus"
+        elif n.mode == "home":
+            status = "schläft im Körbchen  ·  z z z" if n.arrived else "läuft zum Körbchen …"
+        else:
+            status = "folgt deiner Maus"
+        nf = tkfont.Font(family=self.font, size=15, weight="bold")
+        self.name_font = nf
+        if settings_page:
+            bs = 30 * u
+            bn = shape(bs, bs, 10 * u, UI["tile"])
+            bh = shape(bs, bs, 10 * u, UI["card_hover"], border=UI["border"], bw=1.0 * u)
+            bbg = self.img(14 * u, 14 * u, bn, "back")
+            self.icon(14 * u + bs / 2, 14 * u + bs / 2, "back", "←", UI["text"], 9, "back")
+            self.hover("back", bbg, bn, bh)
+            c.tag_bind("back", "<Button-1>", lambda e: self.show_page("main"))
+            tx = 14 * u + bs + 10 * u
+            c.create_text(tx, yy, text="Einstellungen", anchor="nw", fill=UI["text"], font=nf)
+            c.create_text(tx, yy + 28 * u, text=f"für {n.display_name()}", anchor="nw", fill=UI["muted"],
+                          font=(self.font_text, 9))  # fmt: skip
+        else:
+            name = n.display_name()
+            c.create_text(18 * u, yy, text=name, anchor="nw", fill=UI["text"], font=nf)
+            ex = 18 * u + nf.measure(name) + 14 * u
+            self.icon(ex, yy + 15 * u, "edit", "✎", UI["muted"], 9, "editname")
+            c.tag_bind("editname", "<Enter>", lambda e: c.itemconfig("editname", fill=UI["text"]))
+            c.tag_bind("editname", "<Leave>", lambda e: c.itemconfig("editname", fill=UI["muted"]))
+            c.tag_bind("editname", "<Double-Button-1>", lambda e: None)
+            c.tag_bind("editname", "<Button-1>", lambda e: self.after_edit())
+            c.create_text(18 * u, yy + 28 * u, text=status, anchor="nw", fill=UI["muted"], font=(self.font_text, 9))
+        # Schliessen-Knopf oben rechts
+        cs = 30 * u
+        bx, by = w - 14 * u - cs, 14 * u
+        cn = shape(cs, cs, 10 * u, UI["tile"])
+        ch = shape(cs, cs, 10 * u, UI["card_hover"], border=UI["border"], bw=1.0 * u)
+        cbg = self.img(bx, by, cn, "close")
+        self.icon(bx + cs / 2, by + cs / 2, "close", "✕", UI["text"], 9, "close")
+        self.hover("close", cbg, cn, ch)
+        c.tag_bind("close", "<Button-1>", lambda e: self.close())
+        yy += 58 * u
+        # Kopfzeile zum Verschieben (Drag & Drop)
+        self.head = (bx - 4 * u, yy - 6 * u)
+        if new:
+            c.bind("<Button-1>", self.drag_start, add="+")
+
+        yy = self.settings_body(yy) if settings_page else self.main_body(yy, food)
         h = int(yy + 8 * u)
 
         # Hintergrund-Verlauf ganz nach hinten (waagerechte Linien sind nicht pixelig)
@@ -1201,6 +1418,8 @@ class Neko:
         self.moving_bed = False
         self.arrived = False
         self.hidden = False
+        self.activity = None  # None, "eat" (zum Napf) oder "play" (Spielmaus)
+        self.flat_until = 0.0
 
         self.label.bind("<Button-3>", self.open_menu)
 
@@ -1221,6 +1440,7 @@ class Neko:
         self.hwnd = None
         self.hidden = False
         self.arrived = False
+        self.make_extras()
 
         self.set_sprite("idle", 0)
         self.place()
@@ -1269,6 +1489,9 @@ class Neko:
         if getattr(self, "bed_back", None) is not None:
             self.bw, self.bh = round(BED_W * self.bs), round(BED_H * self.bs)
             self.paint_bed()
+            if getattr(self, "extras_ready", False):
+                self.paint_toy()
+                self.show_toy()
             if self.bed_visible:
                 self.show_bed(True)
         if self.hwnd is not None:
@@ -1443,6 +1666,8 @@ class Neko:
         self.bed_imgs = (back, front)
         self.bed_back_label.config(image=back)
         self.bed_front_label.config(image=front)
+        if getattr(self, "extras_ready", False):
+            self.paint_bowl()  # Napf in Bett-Farbe
 
     def set_bed_color(self, hex_color, save=True):
         self.settings["color"] = hex_color
@@ -1465,6 +1690,9 @@ class Neko:
         if not show:
             self.bed_back.withdraw()
             self.bed_front.withdraw()
+            if getattr(self, "extras_ready", False):
+                self.ov_show(self.bowl, 0, 0, False)
+                self.show_toy()
             return
         x, y = self.bed_topleft(*self.home_pos())
         for win in (self.bed_back, self.bed_front):
@@ -1476,18 +1704,34 @@ class Neko:
             self.bed_front_hwnd = int(self.bed_front.wm_frame(), 16)
         for h in (self.bed_back_hwnd, self.bed_front_hwnd):
             SetWindowPos(h, -1, x, y, 0, 0, 0x0011)
+        if getattr(self, "extras_ready", False):
+            self.place_bowl()
+            self.show_toy()
         self.stack_windows()
 
     def stack_windows(self):
-        """Katze vor dem Bett; liegt sie drin, kommt der Bett-Rand vor die Katze."""
+        """Katze vor dem Bett; liegt sie drin, kommt der Bett-Rand vor die Katze.
+        Beim Fressen steht der Napf vor ihr, Namensschild ganz oben."""
+        ready = getattr(self, "extras_ready", False)
+        eating = ready and self.activity == "eat" and self.at_target
         if self.bed_visible:
             self.raise_hwnd(self.bed_back_hwnd)
+            if ready and not eating:
+                self.raise_hwnd(self.bowl["hwnd"])
+        if ready and self.toy["shown"] and not self.toy_carried:
+            self.raise_hwnd(self.toy["hwnd"])
         if self.mode == "home" and self.arrived and not self.moving_bed:
             self.raise_hwnd(self.hwnd)
             self.raise_hwnd(self.bed_front_hwnd)
         else:
             self.raise_hwnd(self.bed_front_hwnd)
             self.raise_hwnd(self.hwnd)
+        if eating and self.bed_visible:
+            self.raise_hwnd(self.bowl["hwnd"])
+        if ready and self.toy_carried:
+            self.raise_hwnd(self.toy["hwnd"])  # im Maul: vor der Katze
+        if ready and self.tag_text:
+            self.raise_hwnd(self.tag_hwnd)
 
     def open_menu(self, e):
         self.fancy_menu.open(e.x_root, e.y_root)
@@ -1496,7 +1740,7 @@ class Neko:
         if self.moving_bed:
             self.drop_bed()
             return
-        self.fancy_menu.open(e.x_root, e.y_root)
+        self.fancy_menu.open(e.x_root, e.y_root, page="settings")
 
     # Bett verschieben: Bett klebt an der Maus, Linksklick stellt es ab
     def start_move_bed(self):
@@ -1514,6 +1758,8 @@ class Neko:
         x, y = self.bed_topleft(hx, hy)
         for h in (self.bed_back_hwnd, self.bed_front_hwnd):
             SetWindowPos(h, -1, x, y, 0, 0, 0x0011)
+        self.place_bowl()
+        self.show_toy()
         self.root.after(15, self.move_bed_step)
 
     def bed_click(self, e):
@@ -1531,7 +1777,8 @@ class Neko:
 
     def bed_wanted(self):
         """Soll das Bett gerade zu sehen sein?"""
-        return self.mode == "home" or self.moving_bed or bool(self.settings.get("bed_always"))
+        return (self.mode == "home" or self.moving_bed or bool(self.settings.get("bed_always"))
+                or self.activity in ("eat", "play"))  # fmt: skip
 
     def set_bed_always(self, on):
         self.settings["bed_always"] = on
@@ -1577,6 +1824,535 @@ class Neko:
             self.set_sprite("sleeping", f // 4)
         self.idle_anim_frame += 1
 
+    # =====================================================================
+    # Extras: Namensschild, Gummihammer, Spielmaus, Futternapf
+    # =====================================================================
+    def display_name(self):
+        """Name ohne Geheim-Codes wie #hammer."""
+        name = re.sub(r"(?i)#hammer", "", self.settings.get("name", DEFAULT_NAME))
+        return " ".join(name.split()) or DEFAULT_NAME
+
+    def hammer_code(self):
+        return "#hammer" in self.settings.get("name", "").lower()
+
+    def hammer_on(self):
+        return self.hammer_code() and self.settings.get("hammer", True)
+
+    def toggle_hammer(self):
+        self.settings["hammer"] = not self.settings.get("hammer", True)
+        save_settings(self.settings)
+
+    def new_overlay(self, click_through=False, img=None):
+        win = tk.Toplevel(self.root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.attributes("-transparentcolor", KEY)
+        win.config(bg=KEY)
+        lab = tk.Label(win, bg=KEY, bd=0, highlightthickness=0)
+        if img is not None:
+            lab.config(image=img)
+        lab.pack()
+        win.geometry("+-32000+-32000")
+        win.update()
+        hwnd = int(win.wm_frame(), 16)
+        if click_through:
+            make_click_through(hwnd)
+        return {"win": win, "lab": lab, "hwnd": hwnd, "shown": True}
+
+    def ov_show(self, ov, x, y, show=True):
+        if show:
+            if not ov["shown"]:
+                ov["win"].deiconify()
+                ov["shown"] = True
+            SetWindowPos(ov["hwnd"], -1, int(x), int(y), 0, 0, 0x0011)
+        elif ov["shown"]:
+            ov["win"].withdraw()
+            ov["shown"] = False
+
+    def make_extras(self):
+        self.u = self.root.winfo_fpixels("1i") / 96
+        now = time.monotonic()
+        self.at_target = False
+        self.act_start = 0.0
+        self.next_feed = now + FEED_EVERY
+        self.flat_img = None
+        self.tag_text = None
+        self.tag_flash = ("", 0.0)
+        self.hover_since = None
+        self.lb_was = False
+        self.swing_until = 0.0
+        self.play_phase = ""
+        self.play_until = 0.0
+        # Namensschild / Sprechblase: eigenes Fenster mit runden Ecken, klickt durch
+        tw = tk.Toplevel(self.root)
+        tw.overrideredirect(True)
+        tw.attributes("-topmost", True)
+        tw.attributes("-alpha", 0.96)
+        self.tag_canvas = tk.Canvas(tw, width=10, height=10, highlightthickness=0, bd=0, bg=UI["accent2"])
+        self.tag_canvas.pack()
+        tw.geometry("10x10+-32000+-32000")
+        tw.update()
+        self.tag_hwnd = int(tw.wm_frame(), 16)
+        make_click_through(self.tag_hwnd)
+        try:  # Windows 11: runde Ecken
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                ctypes.c_void_p(self.tag_hwnd), 33, ctypes.byref(ctypes.c_int(2)), 4
+            )
+        except Exception:
+            pass
+        tw.withdraw()
+        self.tag_win = tw
+        self.tag_size = (0, 0)
+        # Gummihammer (klickt durch, damit der Klick bei der Katze ankommt)
+        hp = 1.5 * self.scale
+        self.hammer_imgs = {k: draw_hammer(hp, a) for k, a in (("up", -25), ("hit", -85))}
+        self.hammer_hot = hammer_head(hp, -85)
+        self.hammer = self.new_overlay(True, self.hammer_imgs["up"])
+        self.ov_show(self.hammer, 0, 0, False)
+        self.hammer_pose = "up"
+        # Sternchen nach dem Bonk
+        self.star_img = art_image(STAR_ART, STAR_COLORS, self.scale)
+        self.stars = [self.new_overlay(True, self.star_img) for _ in range(3)]
+        for s in self.stars:
+            self.ov_show(s, 0, 0, False)
+        # Futternapf (neben dem Bett)
+        self.bowl = self.new_overlay(False)
+        self.paint_bowl()
+        self.bowl["lab"].bind("<Button-1>", lambda e: self.fill_bowl())
+        self.bowl["lab"].bind("<Button-3>", self.open_bed_menu)
+        self.ov_show(self.bowl, 0, 0, False)
+        # Spielmaus: hat ihren Platz auf der anderen Seite vom Bett
+        self.toy = self.new_overlay(False)
+        self.toy_carried = False
+        self.toy_v = (0.0, 0.0)
+        self.toy_flip = False
+        self.face = -1  # -1 = Katze schaut nach links, 1 = nach rechts
+        self.play_side = 1
+        self.play_returning = False
+        self.paint_toy()
+        self.toy_x, self.toy_y = self.toy_home()
+        self.toy["lab"].bind("<Button-1>", lambda e: self.activity != "play" and self.play_now())
+        self.toy["lab"].bind("<Button-3>", self.open_bed_menu)
+        self.ov_show(self.toy, 0, 0, False)
+        self.label.bind("<Button-1>", self.cat_click)
+        self.extras_ready = True
+
+    def hide_extras(self):
+        for ov in (self.toy, self.bowl, self.hammer, *self.stars):
+            self.ov_show(ov, 0, 0, False)
+        self.set_tag(None)
+
+    # --- Namensschild -----------------------------------------------------------
+    def set_tag(self, text):
+        if text == self.tag_text:
+            return
+        self.tag_text = text
+        if not text:
+            self.tag_win.withdraw()
+            return
+        u, c = self.u, self.tag_canvas
+        f = tkfont.Font(family=self.fancy_menu.font, size=10, weight="bold")
+        w, h = int(f.measure(text) + 24 * u), int(24 * u)
+        c.delete("all")
+        c.config(width=w, height=h)
+        for i in range(0, w, 2):  # Verlauf wie der Hauptknopf im Menue
+            c.create_line(i, 0, i, h, fill=mix(UI["accent1"], UI["accent2"], i / max(1, w)), width=2)
+        c.create_text(w / 2 + 1, h / 2 + 1, text=text, fill="#a0405a", font=f)
+        c.create_text(w / 2, h / 2, text=text, fill="#ffffff", font=f)
+        self.tag_font = f
+        self.tag_size = (w, h)
+        self.tag_win.deiconify()
+        self.place_tag()
+
+    def place_tag(self):
+        if not self.tag_text:
+            return
+        w, h = self.tag_size
+        top = self.y if self.flat_until else self.y - self.size / 2 + 2 * self.scale
+        x, y = int(self.x - w / 2), int(top - h - 2 * self.u)
+        left, t, right, bottom = self.bounds()
+        x = min(max(left, x), right - w)
+        y = max(t, y)
+        SetWindowPos(self.tag_hwnd, -1, x, y, w, h, 0x0010)
+
+    def update_tag(self, now, over):
+        if self.hidden or self.moving_bed:
+            self.set_tag(None)
+            return
+        if over and self.hover_since is None:
+            self.hover_since = now
+        elif not over:
+            self.hover_since = None
+        text = None
+        if self.activity == "eat" and self.at_target and self.settings.get("food", FOOD_MAX) <= 0:
+            text = "Miau? Napf ist leer!" if (now // 4) % 2 == 0 else "Miau! Hunger!"
+        elif now < self.tag_flash[1]:
+            text = self.tag_flash[0]
+        elif self.hover_since is not None and now - self.hover_since > 0.25:
+            text = self.display_name()
+        self.set_tag(text)
+        self.place_tag()
+
+    # --- Gummihammer ------------------------------------------------------------
+    def update_hammer(self, now, px, py):
+        down = bool(ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8000)
+        clicked = down and not self.lb_was
+        self.lb_was = down
+        near = math.hypot(px - self.x, py - self.y) < self.size / 2 + 60 * self.scale
+        show = (self.hammer_on() and near and not self.hidden and not self.moving_bed
+                and not self.fancy_menu.is_open())  # fmt: skip
+        if not show:
+            self.ov_show(self.hammer, 0, 0, False)
+            return
+        if clicked:
+            self.swing_until = now + 0.15  # Schlag-Animation (auch daneben)
+        pose = "hit" if now < self.swing_until else "up"
+        if pose != self.hammer_pose:
+            self.hammer_pose = pose
+            self.hammer["lab"].config(image=self.hammer_imgs[pose])
+        hx, hy = self.hammer_hot
+        self.ov_show(self.hammer, px - hx, py - hy)
+        self.raise_hwnd(self.hammer["hwnd"])
+
+    def cat_click(self, e):
+        if self.hammer_on():
+            self.swing_until = time.monotonic() + 0.15
+            self.bonk()
+
+    def bonk(self):
+        now = time.monotonic()
+        if not self.flat_until and self.current is not None:
+            # Katze plattdruecken: halb so hoch, etwas breiter, unten bleiben
+            s = self.size
+            tmp = tk.PhotoImage(width=s * 5, height=s)
+            tmp.tk.call(tmp, "copy", self.current, "-zoom", 5, 1)
+            sq = tk.PhotoImage(width=(s * 5 + 3) // 4, height=s // 2)
+            sq.tk.call(sq, "copy", tmp, "-subsample", 4, 2)
+            flat = tk.PhotoImage(width=s, height=s)
+            off = (sq.width() - s) // 2
+            flat.tk.call(flat, "copy", sq, "-from", off, 0, off + s, s // 2, "-to", 0, s - s // 2)
+            self.flat_img = flat
+            self.label.config(image=flat)
+            self.current = flat
+        self.flat_until = now + FLAT_TIME
+        self.moving = False
+        self.walking_low = False
+        self.tag_flash = ("Bonk!", now + 0.9)
+
+    def update_stars(self, now):
+        if not self.flat_until or self.hidden:
+            for s in self.stars:
+                self.ov_show(s, 0, 0, False)
+            return
+        cy = self.y + self.size * 0.2
+        sw = self.star_img.width() / 2
+        for i, s in enumerate(self.stars):
+            a = now * 5 + i * 2.094
+            x = self.x + math.cos(a) * self.size * 0.4 - sw
+            y = cy + math.sin(a) * self.size * 0.12 - sw
+            self.ov_show(s, x, y)
+            self.raise_hwnd(s["hwnd"])
+
+    # --- Spielmaus --------------------------------------------------------------
+    def paint_toy(self):
+        self.toy_imgs = {f: draw_toy(self.bs * 1.25, f) for f in (False, True)}
+        self.toy_w, self.toy_h = self.toy_imgs[False].width(), self.toy_imgs[False].height()
+        self.toy_shown_img = None
+
+    def toy_home(self):
+        """Platz der Spielmaus: auf der anderen Seite vom Bett als der Napf."""
+        x, y = self.bed_topleft(*self.home_pos())
+        bx, _ = self.bowl_topleft()
+        gap = round(3 * self.bs)
+        right = self.bounds()[2]
+        if bx < x:  # Napf links -> Maus rechts vom Bett
+            tx = x + self.bw + gap + self.toy_w / 2
+            if tx + self.toy_w / 2 > right:  # kein Platz: links neben den Napf
+                tx = bx - gap - self.toy_w / 2
+        else:
+            tx = bx + self.bowl_w + gap + self.toy_w / 2
+        return tx, y + self.bh - self.toy_h / 2 - round(1 * self.bs)
+
+    def show_toy(self):
+        playing = self.activity == "play"
+        on = not self.hidden and (self.bed_visible or playing)  # liegt immer am Bett
+        if not playing:  # liegt an ihrem Platz
+            self.toy_x, self.toy_y = self.toy_home()
+            self.toy_flip = False
+        img = self.toy_imgs[self.toy_flip]
+        if img is not self.toy_shown_img:
+            self.toy_shown_img = img
+            self.toy["lab"].config(image=img)
+        self.ov_show(self.toy, self.toy_x - self.toy_w / 2, self.toy_y - self.toy_h / 2, on)
+
+    def play_now(self):
+        """Knopf "Spielen" oder Klick auf die Maus: sie holt die Maus und spielt."""
+        if self.mode == "home":
+            self.go_follow()
+        self.start_activity("play")
+        self.play_ptr = None  # selbst gestartet: nicht abbrechen, wenn du die Maus bewegst
+
+    def move_toy(self, dt):
+        """Spielmaus bewegen: im Maul mittragen oder nach dem Hieb rutschen lassen."""
+        if self.activity != "play" or self.hidden:
+            return
+        if self.toy_carried:
+            self.toy_x = self.x + self.face * self.size * 0.3
+            self.toy_y = self.y + self.size * 0.12
+            self.toy_flip = self.face > 0
+        else:
+            vx, vy = self.toy_v
+            if not (vx or vy):
+                return
+            self.toy_x += vx * dt / 1000
+            self.toy_y += vy * dt / 1000
+            left, top, right, bottom = self.bounds()
+            hw, hh = self.toy_w / 2, self.toy_h / 2
+            if not left + hw <= self.toy_x <= right - hw:  # an der Bildschirmkante abprallen
+                vx = -vx
+                self.toy_x = min(max(left + hw, self.toy_x), right - hw)
+            if not top + hh <= self.toy_y <= bottom - hh:
+                vy = -vy
+                self.toy_y = min(max(top + hh, self.toy_y), bottom - hh)
+            k = math.exp(-TOY_FRICTION * dt / 1000)
+            vx, vy = vx * k, vy * k
+            if math.hypot(vx, vy) < 15 * self.scale:
+                vx = vy = 0.0
+            self.toy_v = (vx, vy)
+            self.toy_flip = vx > 0
+        self.show_toy()
+
+    def play_spot(self):
+        """Hierhin traegt sie die Maus zum Spielen: vom Bett aus Richtung Bildschirmmitte."""
+        hx, hy = self.toy_home()
+        wa = work_area(hx, hy) or self.bounds()
+        cx, cy = (wa[0] + wa[2]) / 2, (wa[1] + wa[3]) / 2
+        d = math.hypot(cx - hx, cy - hy) or 1
+        out = min(PLAY_OUT * self.scale, d * 0.6)
+        return hx + (cx - hx) / d * out, hy + (cy - hy) / d * out
+
+    def play_set(self, phase, now):
+        self.play_phase = phase
+        self.play_t = now
+        if phase in ("fetch", "return_fetch"):
+            self.play_side = 1 if self.toy_x >= self.x else -1  # von dieser Seite rangehen
+        elif phase == "chase":
+            # um die Maus herumlaufen, damit sie sie zurueck Richtung Spielplatz haut
+            sx = self.play_spot()[0]
+            if abs(sx - self.toy_x) > 30 * self.scale:
+                self.play_side = 1 if sx >= self.toy_x else -1
+            else:
+                self.play_side = random.choice((-1, 1))
+
+    def play_return(self, now):
+        """Aufraeumen: Maus zurueck an ihren Platz bringen."""
+        if self.play_returning:
+            return
+        self.play_returning = True
+        self.play_set("return_carry" if self.toy_carried else "return_fetch", now)
+
+    def pick_toy(self):
+        self.toy_carried = True
+        self.toy_v = (0.0, 0.0)
+        self.face = self.play_side
+
+    def play_step(self, now, dist):
+        """Ein Schritt beim Spielen. True = Katze bleibt stehen, False = laufen."""
+        ph = self.play_phase
+        reach = max(self.speed, 4 * self.scale)
+        if ph in ("fetch", "return_fetch", "chase", "carry", "return_carry"):
+            sliding = self.toy_v != (0.0, 0.0)
+            if dist > reach or (ph == "chase" and sliding):
+                return False  # hinlaufen
+            if ph == "fetch":  # Maus am Platz aufheben
+                self.pick_toy()
+                self.play_set("carry", now)
+            elif ph == "return_fetch":
+                self.pick_toy()
+                self.play_set("return_carry", now)
+            elif ph == "chase":  # eingeholt
+                self.play_bats += 1
+                if self.play_bats >= self.play_max:
+                    self.play_return(now)
+                    self.pick_toy()
+                    self.play_set("return_carry", now)
+                else:
+                    self.play_set("stalk", now)
+            elif ph == "carry":  # abgelegt, jetzt geht's los
+                self.toy_carried = False
+                self.toy_y += self.size * 0.2  # auf den Boden fallen lassen
+                self.show_toy()
+                self.play_set("stalk", now)
+            else:  # zurueck am Platz
+                self.toy_carried = False
+                self.end_activity()
+                self.set_sprite("idle", 0)
+                return True
+            self.set_sprite("idle", 0)
+            return True
+        t = now - self.play_t
+        side = 1 if self.toy_x >= self.x else -1
+        if ph == "stalk":  # ducken, Maus fixieren
+            self.set_sprite("alert", 0)
+            if t > self.play_wait:
+                self.play_wait = random.uniform(0.4, 1.0)
+                self.play_set("bat", now)
+        elif ph == "bat":  # Pfoten-Hieb
+            self.set_sprite("scratchWallE" if side > 0 else "scratchWallW", self.frame_count)
+            if t > 0.3:
+                sx, sy = self.play_spot()
+                a = math.atan2(sy - self.toy_y, abs(sx - self.toy_x) + 40 * self.scale) * 0.6
+                a = min(0.9, max(-0.9, a + random.uniform(-0.5, 0.5)))
+                v = TOY_KICK * self.scale * random.uniform(0.8, 1.25)
+                self.toy_v = (side * math.cos(a) * v, math.sin(a) * v)
+                self.play_set("slide", now)
+        elif ph == "slide":  # hinterherschauen, dann losrennen
+            self.set_sprite("alert", 0)
+            if t > 0.35:
+                self.play_set("chase", now)
+        return True
+
+    # --- Futternapf -------------------------------------------------------------
+    def paint_bowl(self):
+        food = int(self.settings.get("food", FOOD_MAX))
+        img = draw_bowl(self.bs * 1.6, food, theme_for(self.settings.get("color", "Lila")))
+        self.bowl_img = img
+        self.bowl["lab"].config(image=img)
+        self.bowl_w, self.bowl_h = img.width(), img.height()
+
+    def bowl_topleft(self):
+        x, y = self.bed_topleft(*self.home_pos())
+        bx = x - self.bowl_w - round(2 * self.bs)
+        if bx < self.bounds()[0]:  # Bett ganz links: Napf auf die rechte Seite
+            bx = x + self.bw + round(2 * self.bs)
+        return bx, y + self.bh - self.bowl_h - round(1 * self.bs)
+
+    def bowl_spot(self):
+        """Hier steht die Katze beim Fressen (hinter dem Napf)."""
+        bx, by = self.bowl_topleft()
+        return bx + self.bowl_w / 2, by + self.bowl_h * 0.55 - self.size / 2
+
+    def place_bowl(self):
+        bx, by = self.bowl_topleft()
+        self.ov_show(self.bowl, bx, by, self.bed_visible and not self.hidden)
+
+    def fill_bowl(self):
+        if self.moving_bed:
+            self.drop_bed()
+            return
+        self.settings["food"] = FOOD_MAX
+        save_settings(self.settings)
+        self.paint_bowl()
+        if self.activity == "eat" and self.at_target:
+            self.tag_flash = ("Futter! Danke!", time.monotonic() + 1.5)
+            self.act_start = time.monotonic()  # jetzt richtig fressen
+        if not self.bed_visible:  # kurz zeigen, dass der Napf voll ist
+            self.show_bed(True)
+            self.root.after(2500, self.hide_bed_if_unused)
+
+    # --- Aktivitaeten (Fressen, Spielen) ----------------------------------------
+    def start_activity(self, kind):
+        self.activity = kind
+        self.at_target = False
+        self.act_start = time.monotonic()
+        self.reset_idle()
+        self.idle_time = 0
+        if kind == "eat":
+            self.show_bed(True)
+        else:
+            now = time.monotonic()
+            self.show_bed(True)  # die Maus liegt am Bett
+            self.toy_x, self.toy_y = self.toy_home()
+            self.toy_carried = False
+            self.toy_v = (0.0, 0.0)
+            self.play_returning = False
+            self.play_bats = 0
+            self.play_max = random.randint(*TOY_BATS)
+            self.play_wait = 0.6
+            self.play_until = now + PLAY_TIME
+            self.play_ptr = self.root.winfo_pointerxy()
+            self.play_set("fetch", now)
+
+    def end_activity(self):
+        kind = self.activity
+        self.activity = None
+        self.at_target = False
+        self.play_phase = ""
+        self.idle_time = 0
+        self.reset_idle()
+        if kind == "eat":
+            self.root.after(1500, self.hide_bed_if_unused)
+            self.stack_windows()
+        elif kind == "play":
+            self.toy_carried = False
+            self.toy_v = (0.0, 0.0)
+            self.show_toy()  # liegt wieder an ihrem Platz
+            self.root.after(1500, self.hide_bed_if_unused)
+
+    def target(self):
+        if self.activity == "eat":
+            return self.bowl_spot()
+        if self.activity == "play":
+            ph, s, sz = self.play_phase, self.play_side, self.size
+            if ph in ("fetch", "return_fetch"):
+                return self.toy_x - s * sz * 0.35, self.toy_y - sz * 0.3
+            if ph == "chase":
+                return self.toy_x - s * sz * 0.5, self.toy_y - sz * 0.3
+            if ph == "carry":
+                return self.play_spot()
+            if ph == "return_carry":
+                hx, hy = self.toy_home()
+                return hx - self.face * sz * 0.3, hy - sz * 0.12
+            return self.x, self.y  # steht beim Spielen
+        if self.mode == "home":
+            return self.home_target()
+        return self.root.winfo_pointerxy()
+
+    def check_activities(self, now):
+        if self.mode != "follow" or self.moving_bed:
+            self.next_feed = max(self.next_feed, now + 60)  # schlaeft: Hunger wartet
+            if self.activity:
+                self.end_activity()
+            return
+        if self.activity is None and now >= self.next_feed:
+            self.next_feed = now + FEED_EVERY
+            self.start_activity("eat")
+        elif (self.activity is None and self.idle_time > PLAY_IDLE
+              and random.randint(1, PLAY_CHANCE) == 1):  # fmt: skip
+            self.start_activity("play")  # langweilig: mit der Maus spielen
+        if self.activity == "play":
+            px, py = self.root.winfo_pointerxy()
+            moved = self.play_ptr is not None and math.hypot(px - self.play_ptr[0], py - self.play_ptr[1]) > 200 * self.scale
+            if now > self.play_until + 20:  # klemmt irgendwo: Maus einfach zurueck
+                self.end_activity()
+            elif now > self.play_until or moved:  # Zeit um oder du rufst sie: erst aufraeumen
+                self.play_return(now)
+
+    def at_bowl(self, now, mx, my):
+        if not self.at_target:
+            self.at_target = True
+            self.act_start = now
+            self.x, self.y = mx, my
+            self.place()
+            self.stack_windows()  # Napf vor die Katze
+        food = int(self.settings.get("food", FOOD_MAX))
+        if food > 0:
+            # mampfen: Kopf runter, Kopf hoch
+            self.set_sprite("tired" if (self.frame_count // 3) % 2 else "idle", 0)
+            if now - self.act_start > EAT_TIME:
+                self.settings["food"] = food - 1
+                save_settings(self.settings)
+                self.paint_bowl()
+                self.spawn_heart()
+                self.end_activity()
+        else:
+            self.set_sprite("alert" if (self.frame_count // 6) % 2 else "idle", 0)
+            if now - self.act_start > SAD_TIME:
+                self.next_feed = now + FEED_RETRY
+                self.end_activity()
+
+    # =====================================================================
+
     # --- Hilfen ------------------------------------------------------------
     def bounds(self):
         vs = virtual_screen()
@@ -1601,6 +2377,8 @@ class Neko:
 
     def set_sprite(self, name, frame):
         self.cur_sprite = (name, frame)
+        if len(name) <= 2:  # Lauf-Richtung, z. B. "E", "NW"
+            self.face = 1 if "E" in name else -1 if "W" in name else self.face
         imgs = self.frames[name]
         img = imgs[frame % len(imgs)]
         if img is not self.current:
@@ -1668,6 +2446,10 @@ class Neko:
             self.pet_last_x = None
             self.pet_dir = 0
             self.pet_flips = []
+        if getattr(self, "extras_ready", False):
+            self.update_tag(now, over)
+            self.update_hammer(now, px, py)
+            self.update_stars(now)
         self.animate_hearts()
         self.root.after(30, self.pet_loop)
 
@@ -1745,6 +2527,10 @@ class Neko:
             _user32.ShowWindow(self.hwnd, 0 if hide else 4)
             if self.bed_wanted():
                 self.show_bed(not hide)
+            if hide:
+                self.hide_extras()
+            else:
+                self.show_toy()
         if hide:
             self.moving = False
             self.root.after(FRAME_MS * 3, self.tick)
@@ -1755,10 +2541,19 @@ class Neko:
             # Taskleiste & Co. schieben sich beim Anklicken nach vorne:
             # Katze und Bett regelmaessig wieder obenauf legen
             self.stack_windows()
-        if self.mode == "home":
-            mx, my = self.home_target()
-        else:
-            mx, my = self.root.winfo_pointerxy()
+        now = time.monotonic()
+        if self.flat_until:
+            if now < self.flat_until:  # platt: nicht bewegen
+                self.moving = False
+                self.walking_low = False
+                self.root.after(FRAME_MS, self.tick)
+                return
+            self.flat_until = 0.0  # wieder rund, kurz verdutzt gucken
+            self.current = None
+            self.set_sprite("alert", 0)
+            self.idle_time = 6
+        self.check_activities(now)
+        mx, my = self.target()
         dx = self.x - mx
         dy = self.y - my
         dist = math.hypot(dx, dy)
@@ -1766,7 +2561,11 @@ class Neko:
         was_moving = self.moving or self.walking_low
         self.moving = False
         self.walking_low = False
-        if self.mode == "home" and dist <= self.speed:
+        if self.activity == "eat" and dist <= max(self.speed, 2 * self.scale):
+            self.at_bowl(now, mx, my)
+        elif self.activity == "play" and self.play_step(now, dist):
+            pass
+        elif self.mode == "home" and dist <= self.speed:
             # angekommen: aufs Kissen setzen und schlafen, bis man sie weckt
             if not self.arrived:
                 self.arrived = True
@@ -1775,7 +2574,7 @@ class Neko:
                 self.stack_windows()  # Bett-Rand vor die Katze
                 self.reset_idle()
             self.sleep_at_home()
-        elif self.mode == "follow" and (dist < self.speed or dist < 48 * self.scale):
+        elif self.mode == "follow" and self.activity is None and (dist < self.speed or dist < 48 * self.scale):
             self.idle()
         else:
             self.reset_idle()
@@ -1803,7 +2602,7 @@ class Neko:
                     self.boost = 1.0  # aus dem Stand: Anlauf nehmen
                 self.moving = True  # das eigentliche Laufen macht move_loop (fluessig)
 
-        status = (self.mode, self.arrived)
+        status = (self.mode, self.arrived, self.activity, self.at_target)
         if status != getattr(self, "_status", None):
             self._status = status
             self.refresh_menu()  # z. B. "laeuft zum Koerbchen" -> "schlaeft im Koerbchen"
@@ -1829,10 +2628,7 @@ class Neko:
         dt = min(50.0, (now - self.last_move) * 1000)
         self.last_move = now
         if self.moving and not self.hidden:
-            if self.mode == "home":
-                mx, my = self.home_target()
-            else:
-                mx, my = self.root.winfo_pointerxy()
+            mx, my = self.target()
             dx, dy = self.x - mx, self.y - my
             dist = math.hypot(dx, dy)
             if dist > 0.5:
@@ -1851,6 +2647,8 @@ class Neko:
                 self.walk_dist += step / stride
                 self.set_sprite(self.direction(dx, dy, dist), int(self.walk_dist))
                 self.place()
+        if getattr(self, "extras_ready", False):
+            self.move_toy(dt)
         self.root.after(MOVE_MS, self.move_loop)
 
     def run(self):
