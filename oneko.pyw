@@ -870,7 +870,6 @@ class FancyMenu:
         self.head = (bx - 4 * u, yy - 6 * u)
         if new:
             c.bind("<Button-1>", self.drag_start, add="+")
-            c.bind("<Motion>", lambda e: c.config(cursor="fleur" if self.in_head(e) else ""), add="+")
 
         # Hauptknopf mit Verlauf
         home = n.mode == "home"
