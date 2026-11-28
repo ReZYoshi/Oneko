@@ -27,6 +27,9 @@ Streicheln: Wenn die Katze still sitzt oder im Korb schlaeft, mit der
 Maus ein paar Mal schnell hin und her ueber sie wischen -> Herzchen!
 
 Rechtsklick aufs Bett: verschieben, Farbe mit dem Farbkreis aussuchen, zurueck nach oben rechts, Katze rufen.
+Pipette (Stift oben rechts am Farbkreis): danach irgendwo auf den Bildschirm
+klicken und das Bett bekommt genau diese Farbe (Rechtsklick/Esc = abbrechen).
+Mit + Farben speichern; das kleine x an einer Farbe loescht sie wieder.
 
 Die Katze versteckt sich automatisch, wenn ein Spiel im Vollbild
 laeuft oder Roblox vorne ist. Einstellungen stehen ganz oben in

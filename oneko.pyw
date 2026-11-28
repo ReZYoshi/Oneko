@@ -490,6 +490,7 @@ ICONS = {
     "power": "",
     "moon": "",
     "go": "",
+    "pipette": "",
 }
 
 
@@ -499,6 +500,8 @@ class FancyMenu:
     def __init__(self, neko):
         self.n = neko
         self.win = None
+        self.picking = False
+        self.pip_wins = []
         self.u = neko.root.winfo_fpixels("1i") / 96
         self.font = pick_font("Segoe UI Variable Display", "Segoe UI")
         self.font_text = pick_font("Segoe UI Variable Text", "Segoe UI")
@@ -509,6 +512,7 @@ class FancyMenu:
         return self.win is not None
 
     def close(self):
+        self.stop_pipette()
         if self.win is not None:
             self.win.destroy()
             self.win = None
@@ -556,6 +560,15 @@ class FancyMenu:
         R = d / 2
         pad = 12 * u
         self.img(14 * u, y, shape(w - 28 * u, d + 2 * pad, 16 * u, UI["card"]))
+        # Pipetten-Knopf oben rechts in der Karte
+        ps = 30 * u
+        bx, by = w - 14 * u - 8 * u - ps, y + 8 * u
+        pn = shape(ps, ps, 10 * u, UI["tile"])
+        ph = shape(ps, ps, 10 * u, UI["card_hover"], border=UI["border"], bw=1.0 * u)
+        pbg = self.img(bx, by, pn, "pipette")
+        self.icon(bx + ps / 2, by + ps / 2, "pipette", "✎", UI["text"], 10, "pipette")
+        self.hover("pipette", pbg, pn, ph)
+        c.tag_bind("pipette", "<Button-1>", lambda e: self.start_pipette())
         cx, cy = w / 2, y + pad + R
         self.img(cx - R, cy - R, color_wheel(d, UI["border"], 2.0 * u), "wheel")
         self.wheel_geo = (cx, cy, R)
@@ -619,14 +632,112 @@ class FancyMenu:
                 im = shape(d, d, d / 2, col, border="#ffffff", bw=2.5 * u)
             else:
                 im = shape(d, d, d / 2, col, border=shade(col, -0.2), bw=1.0 * u)
-            self.img(x, y, im, tag)
+            group, xtag = f"swg{i}", f"swx{i}"
+            self.img(x, y, im, (tag, group))
             c.tag_bind(tag, "<Button-1>", lambda e, col=col: self.use_color(col))
             c.tag_bind(tag, "<Button-3>", lambda e, i=i: self.delete_color(i))
+            # kleines X oben rechts, erscheint beim Drueberfahren
+            bd = int(14 * u)
+            bx, by = x + d - bd + 4 * u, y - 4 * u
+            badge = self.img(bx, by, shape(bd, bd, bd / 2, "#1b1849", border="#ffffff", bw=1.2 * u), (xtag, group))
+            btxt = self.icon(bx + bd / 2, by + bd / 2, "close", "✕", "#ffffff", 5, (xtag, group))
+            for it in (badge, btxt):
+                c.itemconfig(it, state="hidden")
+            c.tag_bind(group, "<Enter>", lambda e, a=badge, b=btxt: [c.itemconfig(t, state="normal") for t in (a, b)])
+            c.tag_bind(group, "<Leave>", lambda e, a=badge, b=btxt: [c.itemconfig(t, state="hidden") for t in (a, b)])
+            c.tag_bind(xtag, "<Button-1>", lambda e, i=i: self.delete_color(i))
             x += d + gap
         if not saved:
             c.create_text(x, y + d / 2, text="Farbe mit + speichern", anchor="w", fill=UI["muted"],
                           font=(self.font_text, 8))  # fmt: skip
         return y + d + 14 * u
+
+    # Pipette: Farbe irgendwo vom Bildschirm aufnehmen ------------------------------
+    def start_pipette(self):
+        """Fast unsichtbare Decke ueber alle Monitore faengt den Klick ab (damit
+        man nichts darunter anklickt); eine kleine Vorschau zeigt die Farbe."""
+        if self.picking:
+            return
+        n, u = self.n, self.u
+        self.picking = True
+        left, top, right, bottom = virtual_screen() or (0, 0, n.root.winfo_screenwidth(), n.root.winfo_screenheight())
+        cover = tk.Toplevel(n.root)
+        cover.overrideredirect(True)
+        cover.attributes("-topmost", True)
+        cover.attributes("-alpha", 0.01)
+        tk.Frame(cover, bg="#000000", cursor="crosshair").pack(fill="both", expand=True)
+        cover.geometry(f"{right - left}x{bottom - top}+{left}+{top}")
+        cover.bind("<Button-1>", lambda e: self.finish_pipette(True))
+        cover.bind("<Button-3>", lambda e: self.finish_pipette(False))
+        cover.bind("<Escape>", lambda e: self.finish_pipette(False))
+        cover.update()
+        SetWindowPos(int(cover.wm_frame(), 16), -1, left, top, right - left, bottom - top, 0x0010)
+        cover.focus_force()
+
+        pv = tk.Toplevel(n.root)
+        pv.overrideredirect(True)
+        pv.attributes("-topmost", True)
+        self.pv_w, self.pv_h = int(124 * u), int(40 * u)
+        pc = tk.Canvas(pv, width=self.pv_w, height=self.pv_h, highlightthickness=0, bd=0, bg=UI["bg_top"])
+        pc.pack()
+        self.pv_dot = pc.create_image(int(8 * u), int(8 * u), anchor="nw")
+        self.pv_text = pc.create_text(int(40 * u), self.pv_h / 2, anchor="w", fill=UI["text"],
+                                      font=(self.font_text, 10, "bold"))  # fmt: skip
+        pc.create_text(int(40 * u), self.pv_h - 2 * u, anchor="sw", text="Klick = nehmen", fill=UI["muted"],
+                       font=(self.font_text, 7))  # fmt: skip
+        pv.update()
+        self.pv_hwnd = int(pv.wm_frame(), 16)
+        try:
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(self.pv_hwnd), 33,
+                                                       ctypes.byref(ctypes.c_int(2)), 4)  # fmt: skip
+        except Exception:
+            pass
+        self.pv_canvas = pc
+        self.pip_wins = [cover, pv]
+        self.pip_color = "#000000"
+        self.pipette_loop()
+
+    def screen_color(self, x, y):
+        dc = ctypes.windll.user32.GetDC(0)
+        try:
+            v = ctypes.windll.gdi32.GetPixel(dc, int(x), int(y))
+        finally:
+            ctypes.windll.user32.ReleaseDC(0, dc)
+        if v < 0 or v == 0xFFFFFFFF:
+            return None
+        return "#%02x%02x%02x" % (v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF)
+
+    def pipette_loop(self):
+        if not self.picking:
+            return
+        u = self.u
+        px, py = self.n.root.winfo_pointerxy()
+        col = self.screen_color(px, py)
+        if col:
+            self.pip_color = col
+            d = int(24 * u)
+            self.pv_img = shape(d, d, d / 2, col, border="#ffffff", bw=2.0 * u, cache=False)
+            self.pv_canvas.itemconfig(self.pv_dot, image=self.pv_img)
+            self.pv_canvas.itemconfig(self.pv_text, text=col.upper())
+        # Vorschau rechts unter dem Mauszeiger (nicht direkt drunter, sonst misst sie sich selbst)
+        SetWindowPos(self.pv_hwnd, -1, int(px + 20 * u), int(py + 20 * u), 0, 0, 0x0011)
+        self.n.root.after(30, self.pipette_loop)
+
+    def finish_pipette(self, take):
+        col = self.pip_color
+        self.stop_pipette()
+        if take and col:
+            self.n.set_bed_color(col, save=True)
+            self.reopen()
+
+    def stop_pipette(self):
+        self.picking = False
+        for wdw in self.pip_wins:
+            try:
+                wdw.destroy()
+            except Exception:
+                pass
+        self.pip_wins = []
 
     def save_color(self):
         n = self.n
@@ -656,23 +767,30 @@ class FancyMenu:
 
         def do():
             self._reopen_job = None
-            self.open(*self.pos, exact=True)
+            if self.win is not None:
+                self.open(*self.pos, exact=True, rebuild=True)
 
         self._reopen_job = self.n.root.after(1, do)
 
     # Oeffnen ------------------------------------------------------------------
-    def open(self, x, y, exact=False):
-        self.close()
-        self.pos = (x, y)
+    def open(self, x, y, exact=False, rebuild=False):
         n, u = self.n, self.u
         self.dragging = False
         self.w = w = int(248 * u)
-        win = tk.Toplevel(n.root)
-        win.overrideredirect(True)
-        win.attributes("-topmost", True)
-        c = tk.Canvas(win, width=w, height=10, highlightthickness=0, bd=0, bg=UI["bg_bottom"])
-        c.pack()
-        self.win, self.c = win, c
+        new = not (rebuild and self.win is not None)
+        if new:
+            self.close()
+            self.pos = (x, y)
+            win = tk.Toplevel(n.root)
+            win.overrideredirect(True)
+            win.attributes("-topmost", True)
+            c = tk.Canvas(win, width=w, height=10, highlightthickness=0, bd=0, bg=UI["bg_bottom"])
+            c.pack()
+            self.win, self.c = win, c
+        else:
+            # gleiches Fenster behalten, nur den Inhalt neu malen (kein Flackern)
+            win, c = self.win, self.c
+            c.delete("all")
 
         # Kopf
         yy = 16 * u
@@ -728,6 +846,11 @@ class FancyMenu:
             line = c.create_line(0, i, w, i, fill=mix(UI["bg_top"], UI["bg_bottom"], i / h), width=2)
             c.tag_lower(line)
         c.config(height=h)
+        if not new:
+            px, py = self.pos
+            win.geometry(f"{w}x{h}+{int(px)}+{int(py)}")
+            self.rect = (int(px), int(py), int(px) + w, int(py) + h)
+            return
 
         # Position: neben der Maus, aber im Bildschirm bleiben
         wa = work_area(x, y) or (0, 0, n.root.winfo_screenwidth(), n.root.winfo_screenheight())
@@ -760,7 +883,7 @@ class FancyMenu:
         down = (ks(0x01) & 0x8000) or (ks(0x02) & 0x8000)
         if not down:
             self.armed = True  # erst nach dem Loslassen vom Rechtsklick scharf
-        elif self.armed and not self.dragging:
+        elif self.armed and not self.dragging and not self.picking:
             px, py = self.n.root.winfo_pointerxy()
             x1, y1, x2, y2 = self.rect
             if not (x1 <= px < x2 and y1 <= py < y2):
