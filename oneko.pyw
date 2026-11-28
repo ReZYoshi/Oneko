@@ -30,7 +30,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 
 # --- Einstellungen ---------------------------------------------------------
-VERSION = "1.19"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
+VERSION = "1.20"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
 UPDATE_URL = "https://raw.githubusercontent.com/ReZYoshi/Oneko/main/"
 UPDATE_FILES = ["oneko.pyw", "oneko.gif", "LIES MICH.txt", "README.md"]
 UPDATE_EVERY_H = 6  # so oft im Hintergrund nach neuen Versionen schauen
