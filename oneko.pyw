@@ -701,11 +701,11 @@ def color_wheel(d, border, bw):
 
 
 # --- Fellmuster ---------------------------------------------------------------
-# Jedes Einzelbild der Katze bekommt sein eigenes Koordinatensystem entlang der
-# Koerper-Achse (laengste Richtung der Fell-Pixel). So laufen Tiger-Streifen beim
-# Laufen quer ueber den Ruecken und beim Sitzen quer ueber die Brust, und Flecken
-# bleiben zwischen zwei Lauf-Bildern ungefaehr an derselben Stelle.
-PATTERNS = [("none", "Einfarbig"), ("tabby", "Tiger"), ("spots", "Flecken"), ("calico", "Glück"), ("points", "Siam")]
+# Jedes Einzelbild der Katze wird fuer sich vermessen: Koerper-Achse (laengste
+# Richtung der Fell-Pixel), Abstand zur Mitte und Hoehe im Bild. Oben ist bei
+# fast allen Posen Kopf und Ruecken, unten Bauch und Pfoten - daran haengen die
+# Muster, damit sie in jeder Pose an der richtigen Stelle sitzen.
+PATTERNS = [("none", "Einfarbig"), ("tabby", "Tiger"), ("spots", "Flecken"), ("points", "Siam")]
 DEFAULT_PATTERN_COLOR = "#c8762e"
 _SHEET_PX = {}
 _PATTERN_RUNS = {}
@@ -736,21 +736,54 @@ def _noise(x, y, seed):
     return top + (bot - top) * fy
 
 
-def _pattern_class(pattern, along, across, r):
+def _pattern_class(pattern, along, across, r, lx, ly, ny):
     """Welche Farbe bekommt dieser Fell-Pixel? 0 = Fell, 1.. = Muster-Farben.
-    along/across: Lage entlang/quer zur Koerper-Achse, r: 0 Mitte .. 1 Rand."""
+    along/across: Lage entlang/quer zur Koerper-Achse, r: 0 Mitte .. 1 Rand,
+    lx/ly: Lage im 32x32-Bild, ny: 0 = oberster .. 1 = unterster Fell-Pixel."""
     if pattern == "tabby":
-        band = along + 1.3 * math.sin(across * 0.45)
-        return 1 if band % 5 < 1.8 else 0
+        if ny > 0.8 + 0.08 * math.sin(lx * 0.9):
+            return 0  # heller Bauch und Pfoten
+        band = along + 1.1 * math.sin(across * 0.55)
+        if band % 5 < 2.1:
+            return 2 if ny < 0.35 else 1  # auf dem Ruecken dunkler
+        return 0
     if pattern == "spots":
-        return 1 if _noise(along / 3.5 + 50, across / 3.5 + 50, 1) > 0.66 else 0
-    if pattern == "calico":
-        if _noise(along / 5 + 80, across / 5 + 80, 3) > 0.8:
-            return 2
-        return 1 if _noise(along / 6 + 20, across / 6 + 20, 2) > 0.6 else 0
+        # wie eine zweifarbige Hauskatze: Kappe ueber Ohren und Kopf, grosse
+        # Platten auf dem Ruecken, Brust, Bauch und Pfoten weiss
+        edge = 0.52 + 0.22 * (_noise(lx / 5 + 3, ly / 5 + 3, 7) - 0.5) * 2
+        if ny > edge:
+            return 0
+        if ny < 0.16:
+            return 1  # Ohren immer farbig
+        return 1 if _noise(lx / 6 + 9, ly / 6 + 9, 1) > 0.3 else 0
     if pattern == "points":
         return max(0, min(3, round((r - 0.5) / 0.4 * 3)))
     return 0
+
+
+def _smooth(cls, fur, passes, thin):
+    """Einzelne Pixel-Kruemel entfernen. thin=True (Streifen): nur ganz
+    alleinstehende Pixel; sonst Mehrheit der Nachbarn (rundere Flecken)."""
+    for _ in range(passes):
+        new = {}
+        for x, y in fur:
+            own = cls[(x, y)] > 0
+            nb = [cls[(x + dx, y + dy)] > 0 for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+                  if (dx or dy) and (x + dx, y + dy) in cls]  # fmt: skip
+            n1 = sum(nb)
+            k = cls[(x, y)]
+            if thin:
+                if own and n1 <= 1:
+                    k = 0
+                elif not own and n1 >= len(nb) - 1 and len(nb) >= 5:
+                    k = 1
+            elif n1 * 2 > len(nb) + 1 and not own:
+                k = 1
+            elif n1 * 2 < len(nb) - 1 and own:
+                k = 0
+            new[(x, y)] = k
+        cls = new
+    return cls
 
 
 def pattern_runs(sheet, pattern):
@@ -778,10 +811,17 @@ def pattern_runs(sheet, pattern):
                 ang = 0.5 * math.atan2(2 * sxy, sxx - syy)  # Koerper-Achse
                 ca, sa = math.cos(ang), math.sin(ang)
                 dmax = max(math.hypot(x - cx, y - cy) for x, y in fur) or 1
+                ytop = min(p[1] for p in fur)
+                yh = max(1, max(p[1] for p in fur) - ytop)
                 for x, y in fur:
                     dx, dy = x - cx, y - cy
                     along, across = dx * ca + dy * sa, -dx * sa + dy * ca
-                    cls[(x, y)] = _pattern_class(pattern, along, across, math.hypot(dx, dy) / dmax)
+                    cls[(x, y)] = _pattern_class(pattern, along, across, math.hypot(dx, dy) / dmax,
+                                                 x - tx * 32, y - ty * 32, (y - ytop) / yh)  # fmt: skip
+                if pattern == "spots":
+                    cls = _smooth(cls, fur, 2, thin=False)
+                elif pattern == "tabby":
+                    cls = _smooth(cls, fur, 1, thin=True)
             for y in range(ty * 32, ty * 32 + 32):
                 row = px[y]
                 x, x_end = tx * 32, tx * 32 + 32
@@ -810,10 +850,10 @@ def fur_colors(fur, pattern, pcol):
     r, g, b = hex_to_rgb(fur)
     dark = 0.3 * r + 0.59 * g + 0.11 * b < 0.3
     cols = {-1: mix(fur, "#ffffff", 0.6) if dark else None, 0: fur}
-    if pattern == "calico":
-        cols[1], cols[2] = pcol, mix(pcol, "#1a1418", 0.7)
-    elif pattern == "points":
+    if pattern == "points":
         cols[1], cols[2], cols[3] = mix(fur, pcol, 0.35), mix(fur, pcol, 0.7), pcol
+    elif pattern == "tabby":
+        cols[1], cols[2] = pcol, mix(pcol, "#000000", 0.3)
     else:
         cols[1] = pcol
     return cols
