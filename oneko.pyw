@@ -25,7 +25,7 @@ import urllib.request
 import zlib
 
 # --- Einstellungen ---------------------------------------------------------
-VERSION = "1.9"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
+VERSION = "1.10"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
 UPDATE_URL = "https://raw.githubusercontent.com/ReZYoshi/Oneko/main/"
 UPDATE_FILES = ["oneko.pyw", "oneko.gif", "LIES MICH.txt", "README.md"]
 UPDATE_EVERY_H = 6  # so oft im Hintergrund nach neuen Versionen schauen
@@ -35,6 +35,7 @@ AUTO_NEAR = 200  # Auto-Tempo: bis zu diesem Abstand normales Tempo (Pixel vor S
 AUTO_RAMP = 250  # je so viele Pixel mehr Abstand: +1x Tempo
 AUTO_MAX = 4.0  # hoechstens so viel schneller
 FRAME_MS = 100  # Zeit pro Animations-Bild in Millisekunden (Beine, Schlafen ...)
+MAX_LEG_STEPS = 9  # hoechstens so viele Bein-Wechsel pro Sekunde (auch beim Rennen)
 MOVE_MS = 16  # Laufen wird so oft neu gezeichnet (16 ms = ca. 60 FPS, fluessig)
 SCALE = 0  # 0 = automatisch nach Bildschirm-Skalierung, sonst 1, 2, 3 ...
 KEY = "#ff00ff"  # Farbe, die unsichtbar gemacht wird
@@ -1745,7 +1746,7 @@ class Neko:
                 self.set_sprite("alert", 0)
                 self.idle_time = min(self.idle_time, 7) - 1
             else:
-                self.set_sprite(self.direction(dx, dy, dist), int(self.walk_dist / self.speed))
+                self.set_sprite(self.direction(dx, dy, dist), int(self.walk_dist))
                 self.moving = True  # das eigentliche Laufen macht move_loop (fluessig)
 
         self.root.after(FRAME_MS, self.tick)
@@ -1777,17 +1778,20 @@ class Neko:
             dx, dy = self.x - mx, self.y - my
             dist = math.hypot(dx, dy)
             if dist > 0.5:
-                step = min(dist, self.step_speed(dist) * dt / FRAME_MS)
+                cur = self.step_speed(dist)
+                step = min(dist, cur * dt / FRAME_MS)
                 self.x -= dx / dist * step
                 self.y -= dy / dist * step
                 left, top, right, bottom = self.bounds()
                 half = self.size // 2
                 self.x = min(max(left + half, self.x), right - half)
                 self.y = min(max(top + half, self.y), bottom - half)
-                # Beine passend zum Weg: ein Schritt-Bild pro "speed" Pixel
-                # (wie im Original), sonst sieht es aus, als wuerde sie rutschen
-                self.walk_dist += step
-                self.set_sprite(self.direction(dx, dy, dist), int(self.walk_dist / self.speed))
+                # Beine passend zum Weg (sonst rutscht sie), aber hoechstens
+                # MAX_LEG_STEPS Bilder pro Sekunde: beim schnellen Rennen werden
+                # die Schritte laenger statt hektischer
+                stride = max(self.speed, cur * 10 / MAX_LEG_STEPS)
+                self.walk_dist += step / stride
+                self.set_sprite(self.direction(dx, dy, dist), int(self.walk_dist))
                 self.place()
         self.root.after(MOVE_MS, self.move_loop)
 
