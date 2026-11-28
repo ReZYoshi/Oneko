@@ -671,7 +671,8 @@ class FancyMenu:
         d = int(128 * u)
         R = d / 2
         pad = 12 * u
-        self.img(14 * u, y, shape(w - 28 * u, d + 2 * pad, 16 * u, UI["card"]))
+        bar = 30 * u  # Platz fuer den Helligkeits-Regler unter dem Kreis
+        self.img(14 * u, y, shape(w - 28 * u, d + 2 * pad + bar, 16 * u, UI["card"]))
         # Pipetten-Knopf oben rechts in der Karte
         ps = 30 * u
         bx, by = w - 14 * u - 8 * u - ps, y + 8 * u
@@ -684,24 +685,89 @@ class FancyMenu:
         self.icon(bx + ps / 2, by + ps / 2, "pipette", "✎", UI["text"], 10, "pipette")
         self.hover("pipette", pbg, pn, ph)
         c.tag_bind("pipette", "<Button-1>", lambda e: self.pipette_done() if self.picking else self.start_pipette())
+        # Reset-Knopf oben links: zurueck auf Weiss
+        rx = 14 * u + 8 * u
+        rn = shape(ps, ps, 10 * u, UI["tile"])
+        rh = shape(ps, ps, 10 * u, UI["card_hover"], border=UI["border"], bw=1.0 * u)
+        rbg = self.img(rx, by, rn, "colreset")
+        self.icon(rx + ps / 2, by + ps / 2, "reset", "↺", UI["text"], 10, "colreset")
+        self.hover("colreset", rbg, rn, rh)
+        c.tag_bind("colreset", "<Button-1>", lambda e: (self.apply_color("#ffffff", save=True), self.reopen()))
         cx, cy = w / 2, y + pad + R
         self.img(cx - R, cy - R, color_wheel(d, UI["border"], 2.0 * u), "wheel")
         self.wheel_geo = (cx, cy, R)
         # Markierung auf der aktuellen Farbe
         cur = self.cur_color()
-        hh, ss, _ = colorsys.rgb_to_hsv(*hex_to_rgb(cur))
+        hh, ss, vv = colorsys.rgb_to_hsv(*hex_to_rgb(cur))
+        self.hsv = [hh, ss, vv]
         self.marker_d = int(20 * u)
         self.cur_marker = self.marker_img(cur)  # Referenz halten, sonst raeumt Python das Bild weg
         self.marker = self.img(0, 0, self.cur_marker, "marker")
         self.move_marker(cx + math.cos(hh * 2 * math.pi) * ss * R, cy - math.sin(hh * 2 * math.pi) * ss * R)
         for tag in ("wheel", "marker"):
             c.tag_bind(tag, "<Button-1>", lambda e: self.pick(e, False))
-        c.bind("<B1-Motion>", lambda e: self.pick(e, False) if self.dragging else self.drag_move(e))
-        c.bind("<ButtonRelease-1>", lambda e: self.pick(e, True) if self.dragging else self.drag_end())
-        return y + d + 2 * pad + 10 * u
+        # Helligkeit: links schwarz, rechts volle Farbe
+        self.vdrag = False
+        bx1, bx2 = 30 * u, w - 30 * u
+        bh = 10 * u
+        by = y + d + 2 * pad + (bar - bh) / 2 - 6 * u
+        self.vbar_geo = (bx1, bx2, by + bh / 2)
+        self.vbar = self.img(bx1, by, self.vbar_img_for(), "vbar")
+        self.vknob_d = int(18 * u)
+        self.vknob = self.img(0, 0, self.marker_img(cur, self.vknob_d), "vknob")
+        self.vknob_ref = None
+        self.update_vbar(cur)
+        for tag in ("vbar", "vknob"):
+            c.tag_bind(tag, "<Button-1>", lambda e: self.vpick(e, False))
+        c.bind("<B1-Motion>", self.b1_motion)
+        c.bind("<ButtonRelease-1>", self.b1_release)
+        return y + d + 2 * pad + bar + 10 * u
 
-    def marker_img(self, col):
-        md = self.marker_d
+    def b1_motion(self, e):
+        if self.dragging:
+            self.pick(e, False)
+        elif self.vdrag:
+            self.vpick(e, False)
+        else:
+            self.drag_move(e)
+
+    def b1_release(self, e):
+        if self.dragging:
+            self.pick(e, True)
+        elif self.vdrag:
+            self.vpick(e, True)
+        else:
+            self.drag_end()
+
+    def vbar_img_for(self):
+        bx1, bx2, _ = self.vbar_geo
+        full = rgb_to_hex(*colorsys.hsv_to_rgb(self.hsv[0], self.hsv[1], 1.0))
+        self.vbar_ref = shape(bx2 - bx1, 10 * self.u, 5 * self.u, None, grad=("#000000", full), cache=False)
+        return self.vbar_ref
+
+    def update_vbar(self, col, bar=False):
+        bx1, bx2, my = self.vbar_geo
+        if bar:
+            self.c.itemconfig(self.vbar, image=self.vbar_img_for())
+        kd = self.vknob_d
+        self.vknob_ref = self.marker_img(col, kd)  # Referenz halten
+        self.c.itemconfig(self.vknob, image=self.vknob_ref)
+        x = bx1 + self.hsv[2] * (bx2 - bx1)
+        self.c.coords(self.vknob, round(x - kd / 2), round(my - kd / 2))
+        self.c.tag_raise(self.vknob)
+
+    def vpick(self, e, release):
+        bx1, bx2, _ = self.vbar_geo
+        self.vdrag = not release
+        self.hsv[2] = min(1.0, max(0.0, (e.x - bx1) / (bx2 - bx1)))
+        col = rgb_to_hex(*colorsys.hsv_to_rgb(*self.hsv))
+        self.cur_marker = self.marker_img(col)
+        self.c.itemconfig(self.marker, image=self.cur_marker)
+        self.update_vbar(col)
+        self.apply_color(col, save=release)
+
+    def marker_img(self, col, md=None):
+        md = md or self.marker_d
         return shape(md, md, md / 2, col, border="#ffffff", bw=3.0 * self.u, cache=False)
 
     def move_marker(self, x, y):
@@ -719,10 +785,14 @@ class FancyMenu:
         if dist > R:
             dx, dy, dist = dx * R / dist, dy * R / dist, R
         hue = (math.atan2(-dy, dx) / (2 * math.pi)) % 1.0
-        col = rgb_to_hex(*colorsys.hsv_to_rgb(hue, dist / R, 1.0))
+        if self.hsv[2] < 0.15:  # war (fast) schwarz: im Kreis wieder hell anfangen
+            self.hsv[2] = 1.0
+        self.hsv[0], self.hsv[1] = hue, dist / R
+        col = rgb_to_hex(*colorsys.hsv_to_rgb(*self.hsv))
         self.move_marker(cx + dx, cy + dy)
         self.cur_marker = self.marker_img(col)  # Referenz halten
         self.c.itemconfig(self.marker, image=self.cur_marker)
+        self.update_vbar(col, bar=True)
         self.apply_color(col, save=release)
 
     # Gespeicherte Farben ------------------------------------------------------

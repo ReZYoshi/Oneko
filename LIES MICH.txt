@@ -37,6 +37,8 @@ Mit + Farben speichern; das kleine x an einer Farbe loescht sie wieder.
 Katze anpassen (im selben Menue):
   - Bei "FARBE" auf "Katze" umschalten: Farbkreis, Pipette und
     gespeicherte Farben faerben jetzt das Fell (Mitte vom Kreis = weiss).
+  - Regler unter dem Farbkreis: heller/dunkler (ganz links = schwarz).
+  - Pfeil-Knopf oben links am Farbkreis: zurueck auf weiss.
   - "GROESSE": S, M, L oder XL.
   - "TEMPO": Langsam, Normal oder Schnell.
   - Name: auf den Stift neben dem Namen oben klicken, tippen, Enter.
