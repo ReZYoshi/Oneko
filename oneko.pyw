@@ -747,15 +747,6 @@ def _pattern_class(pattern, along, across, r, lx, ly, ny):
         if band % 5 < 2.1:
             return 2 if ny < 0.35 else 1  # auf dem Ruecken dunkler
         return 0
-    if pattern == "spots":
-        # wie eine zweifarbige Hauskatze: Kappe ueber Ohren und Kopf, grosse
-        # Platten auf dem Ruecken, Brust, Bauch und Pfoten weiss
-        edge = 0.52 + 0.22 * (_noise(lx / 5 + 3, ly / 5 + 3, 7) - 0.5) * 2
-        if ny > edge:
-            return 0
-        if ny < 0.16:
-            return 1  # Ohren immer farbig
-        return 1 if _noise(lx / 6 + 9, ly / 6 + 9, 1) > 0.3 else 0
     if pattern == "points":
         return max(0, min(3, round((r - 0.5) / 0.4 * 3)))
     return 0
@@ -783,6 +774,55 @@ def _dots(fur, cx, cy, ca, sa, dmax):
             if len(pix) >= 3:
                 for p in pix:
                     cls[p] = 1
+    return cls
+
+
+def _rosettes(fur, cx, cy, ca, sa, dmax, ytop, yh):
+    """Geflecktes Fell wie bei einer Bengalkatze: unregelmaessige, laengliche
+    Flecken entlang der Koerper-Achse - dunkler Rand, etwas hellere Mitte
+    (Rosette) - und heller Bauch. Flecken kleben nie am Umriss."""
+    inner = {p for p in fur if all((p[0] + dx, p[1] + dy) in fur for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
+    spot = {}
+    step, n = 5.4, int(dmax / 5.4) + 2
+    for i in range(-n, n + 1):
+        for j in range(-n, n + 1):
+            al = i * step + (_noise(i + 0.5, j + 0.5, 21) - 0.5) * 2.6 + (step / 2 if j % 2 else 0)
+            ac = j * step * 0.85 + (_noise(i + 0.5, j + 0.5, 22) - 0.5) * 2.0
+            ra = 1.8 + _noise(i + 0.5, j + 0.5, 23) * 1.3  # laenglich entlang der Achse
+            rb = 1.2 + _noise(i + 0.5, j + 0.5, 24) * 0.5
+            tilt = (_noise(i + 0.5, j + 0.5, 25) - 0.5) * 0.8
+            sx = cx + al * ca - ac * sa
+            sy = cy + al * sa + ac * ca
+            ct, st = math.cos(tilt), math.sin(tilt)
+            for x in range(int(sx - 4), int(sx + 5)):
+                for y in range(int(sy - 4), int(sy + 5)):
+                    if (x, y) not in inner or (y - ytop) / yh > 0.82:
+                        continue
+                    dx, dy = x - sx, y - sy
+                    u = dx * ca + dy * sa
+                    v = -dx * sa + dy * ca
+                    u, v = u * ct + v * st, -u * st + v * ct
+                    if (u / ra) ** 2 + (v / rb) ** 2 <= 1.0 and (x, y) not in spot:
+                        # nie direkt an einen anderen Fleck anstossen (Fell dazwischen)
+                        if not any(spot.get((x + a, y + b), (i, j)) != (i, j)
+                                   for a in (-1, 0, 1) for b in (-1, 0, 1)):  # fmt: skip
+                            spot[(x, y)] = (i, j)
+    cls = {}
+    for x, y in fur:
+        sid = spot.get((x, y))
+        if sid is not None:
+            edge = any(spot.get((x + dx, y + dy)) != sid for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+            cls[(x, y)] = 1 if edge else 2  # Rand dunkel, Mitte heller
+        elif (y - ytop) / yh > 0.78 + 0.06 * math.sin(x * 0.9):
+            cls[(x, y)] = 3  # heller Bauch
+        else:
+            cls[(x, y)] = 0
+    # winzige Reste (< 3 Pixel) wieder weg
+    for sid in set(spot.values()):
+        pix = [p for p, s in spot.items() if s == sid]
+        if len(pix) < 3:
+            for p in pix:
+                cls[p] = 0
     return cls
 
 
@@ -846,7 +886,7 @@ def pattern_runs(sheet, pattern):
                 if pattern == "dots":
                     cls = _dots(set(fur), cx, cy, ca, sa, dmax)
                 elif pattern == "spots":
-                    cls = _smooth(cls, fur, 2, thin=False)
+                    cls = _rosettes(set(fur), cx, cy, ca, sa, dmax, ytop, yh)
                 elif pattern == "tabby":
                     cls = _smooth(cls, fur, 1, thin=True)
             for y in range(ty * 32, ty * 32 + 32):
@@ -881,6 +921,8 @@ def fur_colors(fur, pattern, pcol):
         cols[1], cols[2], cols[3] = mix(fur, pcol, 0.35), mix(fur, pcol, 0.7), pcol
     elif pattern == "tabby":
         cols[1], cols[2] = pcol, mix(pcol, "#000000", 0.3)
+    elif pattern == "spots":
+        cols[1], cols[2], cols[3] = mix(pcol, "#000000", 0.35), pcol, mix(fur, "#ffffff", 0.55)
     else:
         cols[1] = pcol
     return cols
