@@ -25,7 +25,7 @@ import urllib.request
 import zlib
 
 # --- Einstellungen ---------------------------------------------------------
-VERSION = "1.8"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
+VERSION = "1.9"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
 UPDATE_URL = "https://raw.githubusercontent.com/ReZYoshi/Oneko/main/"
 UPDATE_FILES = ["oneko.pyw", "oneko.gif", "LIES MICH.txt", "README.md"]
 UPDATE_EVERY_H = 6  # so oft im Hintergrund nach neuen Versionen schauen
@@ -1220,6 +1220,7 @@ class Neko:
         self.place()
         self.root.after(FRAME_MS, self.tick)
         self.moving = False
+        self.walk_dist = 0.0
         self.last_move = time.perf_counter()
         try:  # Windows-Timer genauer stellen, sonst schafft after() nur ca. 32 FPS
             ctypes.windll.winmm.timeBeginPeriod(1)
@@ -1744,19 +1745,23 @@ class Neko:
                 self.set_sprite("alert", 0)
                 self.idle_time = min(self.idle_time, 7) - 1
             else:
-                direction = ""
-                if dy / dist > 0.5:
-                    direction += "N"
-                elif dy / dist < -0.5:
-                    direction += "S"
-                if dx / dist > 0.5:
-                    direction += "W"
-                elif dx / dist < -0.5:
-                    direction += "E"
-                self.set_sprite(direction, self.frame_count)
+                self.set_sprite(self.direction(dx, dy, dist), int(self.walk_dist / self.speed))
                 self.moving = True  # das eigentliche Laufen macht move_loop (fluessig)
 
         self.root.after(FRAME_MS, self.tick)
+
+    @staticmethod
+    def direction(dx, dy, dist):
+        d = ""
+        if dy / dist > 0.5:
+            d += "N"
+        elif dy / dist < -0.5:
+            d += "S"
+        if dx / dist > 0.5:
+            d += "W"
+        elif dx / dist < -0.5:
+            d += "E"
+        return d or "E"
 
     def move_loop(self):
         """Laeuft ca. 60x pro Sekunde und schiebt die Katze in kleinen Schritten
@@ -1779,6 +1784,10 @@ class Neko:
                 half = self.size // 2
                 self.x = min(max(left + half, self.x), right - half)
                 self.y = min(max(top + half, self.y), bottom - half)
+                # Beine passend zum Weg: ein Schritt-Bild pro "speed" Pixel
+                # (wie im Original), sonst sieht es aus, als wuerde sie rutschen
+                self.walk_dist += step
+                self.set_sprite(self.direction(dx, dy, dist), int(self.walk_dist / self.speed))
                 self.place()
         self.root.after(MOVE_MS, self.move_loop)
 
