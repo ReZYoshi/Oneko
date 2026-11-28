@@ -17,10 +17,23 @@ import base64
 import struct
 import tkinter as tk
 import tkinter.font as tkfont
+import subprocess
+import sys
+import threading
+import urllib.parse
+import urllib.request
 import zlib
 
 # --- Einstellungen ---------------------------------------------------------
+VERSION = "1.5"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
+UPDATE_URL = "https://raw.githubusercontent.com/ReZYoshi/Oneko/main/"
+UPDATE_FILES = ["oneko.pyw", "oneko.gif", "LIES MICH.txt", "README.md"]
+UPDATE_EVERY_H = 6  # so oft im Hintergrund nach neuen Versionen schauen
+
 SPEED = 10  # Pixel pro Schritt (vor Skalierung)
+AUTO_NEAR = 200  # Auto-Tempo: bis zu diesem Abstand normales Tempo (Pixel vor Skalierung)
+AUTO_RAMP = 250  # je so viele Pixel mehr Abstand: +1x Tempo
+AUTO_MAX = 4.0  # hoechstens so viel schneller
 FRAME_MS = 100  # Zeit pro Bild in Millisekunden
 SCALE = 0  # 0 = automatisch nach Bildschirm-Skalierung, sonst 1, 2, 3 ...
 KEY = "#ff00ff"  # Farbe, die unsichtbar gemacht wird
@@ -521,6 +534,7 @@ def pick_font(*names):
 # Moderne Windows-Symbole (Segoe Fluent Icons / Segoe MDL2 Assets)
 ICONS = {
     "edit": "\ue70f",
+    "update": "\ue896",
     "close": "",
     "move": "",
     "reset": "",
@@ -1091,8 +1105,28 @@ class FancyMenu:
         yy = self.seg(yy, "TEMPO", [(k, k) for k in CAT_SPEEDS], n.settings.get("cat_speed", "Normal"),
                       lambda k: (n.set_cat_option("cat_speed", k), self.reopen()))  # fmt: skip
 
+        yy = self.seg(yy, "TURBO", [(False, "Aus"), (True, "An")],
+                      bool(n.settings.get("auto_speed", False)),
+                      lambda k: (n.set_cat_option("auto_speed", k), self.reopen()))  # fmt: skip
+
         c.create_line(18 * u, yy, w - 18 * u, yy, fill="#3a3690")
-        yy = self.row(yy + 10 * u, "power", "✕", "Beenden", n.root.destroy, danger=True)
+        yy += 10 * u
+        up = n.update
+        if up.get("state") == "available":
+            yy = self.row(yy, "update", "⟳", f"Update auf v{up['remote']} installieren", n.install_update)
+        elif up.get("state") == "installing":
+            c.create_text(w / 2, yy + 12 * u, text="Update wird geladen …", fill=UI["accent1"],
+                          font=(self.font_text, 9, "bold"))  # fmt: skip
+            yy += 30 * u
+        yy = self.row(yy, "power", "✕", "Beenden", n.root.destroy, danger=True)
+        info = {"available": "Update da!", "current": "aktuell", "error": up.get("msg", "kein Update-Check möglich"),
+                "checking": "suche …", "installing": "lädt …"}.get(up.get("state"), "")  # fmt: skip
+        c.create_text(w / 2, yy + 4 * u, text=f"Version {VERSION}  ·  {info}  ·  neu prüfen", fill=UI["muted"],
+                      font=(self.font_text, 7), tags="vercheck")  # fmt: skip
+        c.tag_bind("vercheck", "<Enter>", lambda e: c.itemconfig("vercheck", fill=UI["text"]))
+        c.tag_bind("vercheck", "<Leave>", lambda e: c.itemconfig("vercheck", fill=UI["muted"]))
+        c.tag_bind("vercheck", "<Button-1>", lambda e: n.check_update(manual=True))
+        yy += 16 * u
         h = int(yy + 8 * u)
 
         # Hintergrund-Verlauf ganz nach hinten (waagerechte Linien sind nicht pixelig)
@@ -1167,6 +1201,8 @@ class Neko:
         self.home_pos()  # beim 1. Start: Bett auf den Monitor legen, wo man gestartet hat
         self.make_hearts()
         self.fancy_menu = FancyMenu(self)
+        self.update = {"state": None}
+        self.root.after(5000, self.check_update)
 
         self.x, self.y = self.root.winfo_pointerxy()
         self.x += 64 * scale
@@ -1229,6 +1265,86 @@ class Neko:
         self.settings[key] = value
         save_settings(self.settings)
         self.build_cat()
+
+    def step_speed(self, dist):
+        """Auto-Tempo: in der Naehe normales Tempo, weit weg schneller."""
+        if not self.settings.get("auto_speed"):
+            return self.speed
+        near = AUTO_NEAR * self.scale
+        if dist <= near:
+            return self.speed
+        return self.speed * min(AUTO_MAX, 1 + (dist - near) / (AUTO_RAMP * self.scale))
+
+    # --- Updates (von GitHub) ------------------------------------------------
+    def check_update(self, manual=False):
+        if self.update.get("state") in ("checking", "installing"):
+            return
+        self.update = {"state": "checking"}
+        self.refresh_menu()
+
+        def work():
+            try:
+                with urllib.request.urlopen(UPDATE_URL + "version.txt", timeout=10) as r:
+                    remote = r.read().decode("utf-8").strip()
+                newer = tuple(int(x) for x in remote.split(".")) > tuple(int(x) for x in VERSION.split("."))
+                result = {"state": "available" if newer else "current", "remote": remote}
+            except Exception as e:
+                msg = "Update-Server nicht erreichbar"
+                if getattr(e, "code", None) == 404:
+                    msg = "Repo ist privat / nicht gefunden"
+                result = {"state": "error", "msg": msg}
+            self.root.after(0, lambda: self.update_done(result))
+
+        threading.Thread(target=work, daemon=True).start()
+        if not manual:  # regelmaessig wieder schauen
+            self.root.after(UPDATE_EVERY_H * 3600 * 1000, self.check_update)
+
+    def update_done(self, result):
+        self.update = result
+        self.refresh_menu()
+
+    def refresh_menu(self):
+        if self.fancy_menu.is_open():
+            self.fancy_menu.reopen()
+
+    def install_update(self):
+        """Neue Dateien laden, pruefen, alte als .bak sichern, Katze neu starten.
+        Einstellungen (oneko_settings.json) bleiben erhalten."""
+        self.update = {"state": "installing", "remote": self.update.get("remote")}
+        self.refresh_menu()
+        here = os.path.dirname(os.path.abspath(__file__))
+
+        def work():
+            try:
+                data = {}
+                for name in UPDATE_FILES:
+                    url = UPDATE_URL + urllib.parse.quote(name)
+                    with urllib.request.urlopen(url, timeout=20) as r:
+                        data[name] = r.read()
+                code = data["oneko.pyw"].decode("utf-8")
+                compile(code, "oneko.pyw", "exec")  # kaputte Datei nie einspielen
+                if "VERSION = " not in code or not data["oneko.gif"].startswith(b"GIF"):
+                    raise ValueError("Dateien sehen falsch aus")
+                for name, raw in data.items():
+                    dst = os.path.join(here, name)
+                    if name == "oneko.pyw" and os.path.exists(dst):
+                        os.replace(dst, dst + ".bak")
+                    with open(dst + ".new", "wb") as f:
+                        f.write(raw)
+                    os.replace(dst + ".new", dst)
+                self.root.after(0, self.restart)
+            except Exception:
+                self.root.after(0, lambda: self.update_done({"state": "error", "msg": "Update fehlgeschlagen"}))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def restart(self):
+        script = os.path.abspath(__file__)
+        exe = sys.executable
+        if exe.lower().endswith("python.exe"):
+            exe = exe[:-10] + "pythonw.exe"
+        subprocess.Popen([exe, script], cwd=os.path.dirname(script))
+        self.root.destroy()
 
     def home_target(self):
         # Katze liegt mit dem Bauch auf dem Kissen, egal wie gross sie ist
@@ -1622,8 +1738,9 @@ class Neko:
                     direction += "E"
                 self.set_sprite(direction, self.frame_count)
 
-                self.x -= dx / dist * self.speed
-                self.y -= dy / dist * self.speed
+                step = self.step_speed(dist)
+                self.x -= dx / dist * step
+                self.y -= dy / dist * step
                 left, top, right, bottom = self.bounds()
                 half = self.size // 2
                 self.x = min(max(left + half, self.x), right - half)

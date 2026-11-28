@@ -41,7 +41,14 @@ Katze anpassen (im selben Menue):
   - Pfeil-Knopf oben links am Farbkreis: zurueck auf weiss.
   - "GROESSE": S, M, L oder XL.
   - "TEMPO": Langsam, Normal oder Schnell.
+  - "TURBO" an: ist die Maus weit weg, rennt sie bis zu 4x schneller,
+    in der Naehe wieder normales Tempo.
   - Name: auf den Stift neben dem Namen oben klicken, tippen, Enter.
+
+Updates: Die Katze schaut alle paar Stunden nach einer neuen Version.
+Gibt es eine, steht im Menue "Update auf vX installieren": draufklicken,
+sie laedt die neuen Dateien und startet neu (Einstellungen bleiben).
+Ganz unten im Menue steht die Version; "neu pruefen" sucht sofort.
 
 Die Katze versteckt sich automatisch, wenn ein Spiel im Vollbild
 laeuft oder Roblox vorne ist. Einstellungen stehen ganz oben in
