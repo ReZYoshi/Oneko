@@ -588,8 +588,8 @@ class FancyMenu:
         self.move_marker(cx + math.cos(hh * 2 * math.pi) * ss * R, cy - math.sin(hh * 2 * math.pi) * ss * R)
         for tag in ("wheel", "marker"):
             c.tag_bind(tag, "<Button-1>", lambda e: self.pick(e, False))
-        c.bind("<B1-Motion>", lambda e: self.pick(e, False) if self.dragging else None)
-        c.bind("<ButtonRelease-1>", lambda e: self.pick(e, True) if self.dragging else None)
+        c.bind("<B1-Motion>", lambda e: self.pick(e, False) if self.dragging else self.drag_move(e))
+        c.bind("<ButtonRelease-1>", lambda e: self.pick(e, True) if self.dragging else self.drag_end())
         return y + d + 2 * pad + 10 * u
 
     def marker_img(self, col):
@@ -805,6 +805,30 @@ class FancyMenu:
 
         self._reopen_job = self.n.root.after(1, do)
 
+    # Fenster verschieben ------------------------------------------------------
+    def in_head(self, e):
+        hx, hy = self.head
+        return e.y < hy and e.x < hx
+
+    def drag_start(self, e):
+        if self.in_head(e):
+            self.moving = (e.x_root, e.y_root, *self.pos)
+        else:
+            self.moving = None
+
+    def drag_move(self, e):
+        if not getattr(self, "moving", None) or self.win is None:
+            return
+        mx, my, ox, oy = self.moving
+        px, py = int(ox + e.x_root - mx), int(oy + e.y_root - my)
+        self.pos = (px, py)
+        x1, y1, x2, y2 = self.rect
+        self.rect = (px, py, px + x2 - x1, py + y2 - y1)
+        SetWindowPos(int(self.win.wm_frame(), 16), -1, px, py, 0, 0, 0x0011)
+
+    def drag_end(self):
+        self.moving = None
+
     # Oeffnen ------------------------------------------------------------------
     def open(self, x, y, exact=False, rebuild=False):
         n, u = self.n, self.u
@@ -843,6 +867,11 @@ class FancyMenu:
         self.hover("close", cbg, cn, ch)
         c.tag_bind("close", "<Button-1>", lambda e: self.close())
         yy += 58 * u
+        # Kopfzeile zum Verschieben (Drag & Drop)
+        self.head = (bx - 4 * u, yy - 6 * u)
+        if new:
+            c.bind("<Button-1>", self.drag_start, add="+")
+            c.bind("<Motion>", lambda e: c.config(cursor="fleur" if self.in_head(e) else ""), add="+")
 
         # Hauptknopf mit Verlauf
         home = n.mode == "home"
@@ -916,7 +945,7 @@ class FancyMenu:
         down = (ks(0x01) & 0x8000) or (ks(0x02) & 0x8000)
         if not down:
             self.armed = True  # erst nach dem Loslassen vom Rechtsklick scharf
-        elif self.armed and not self.dragging and not self.picking:
+        elif self.armed and not self.dragging and not self.picking and not getattr(self, "moving", None):
             px, py = self.n.root.winfo_pointerxy()
             x1, y1, x2, y2 = self.rect
             if not (x1 <= px < x2 and y1 <= py < y2):
