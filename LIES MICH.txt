@@ -49,10 +49,11 @@ Katze anpassen (im selben Menue):
     in der Naehe wieder normales Tempo.
   - Name: auf den Stift neben dem Namen oben klicken, tippen, Enter.
 
-Updates: Die Katze schaut alle paar Stunden nach einer neuen Version.
-Gibt es eine, steht im Menue "Update auf vX installieren": draufklicken,
-sie laedt die neuen Dateien und startet neu (Einstellungen bleiben).
-Ganz unten im Menue steht die Version; "neu pruefen" sucht sofort.
+Updates: Beim Start schaut die Katze nach einer neuen Version und spielt
+sie automatisch ein (kurzer Neustart, Einstellungen bleiben). Ganz unten
+im Menue steht die Version; "neu pruefen" sucht sofort und installiert
+gleich mit. Laeuft sie lange, zeigt sie neue Versionen zwischendurch als
+Knopf "Update auf vX installieren".
 
 Die Katze versteckt sich automatisch, wenn ein Spiel im Vollbild
 laeuft oder Roblox vorne ist. Einstellungen stehen ganz oben in

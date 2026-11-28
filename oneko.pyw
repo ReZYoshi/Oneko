@@ -25,7 +25,7 @@ import urllib.request
 import zlib
 
 # --- Einstellungen ---------------------------------------------------------
-VERSION = "1.13"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
+VERSION = "1.14"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
 UPDATE_URL = "https://raw.githubusercontent.com/ReZYoshi/Oneko/main/"
 UPDATE_FILES = ["oneko.pyw", "oneko.gif", "LIES MICH.txt", "README.md"]
 UPDATE_EVERY_H = 6  # so oft im Hintergrund nach neuen Versionen schauen
@@ -1132,7 +1132,7 @@ class FancyMenu:
                       font=(self.font_text, 7), tags="vercheck")  # fmt: skip
         c.tag_bind("vercheck", "<Enter>", lambda e: c.itemconfig("vercheck", fill=UI["text"]))
         c.tag_bind("vercheck", "<Leave>", lambda e: c.itemconfig("vercheck", fill=UI["muted"]))
-        c.tag_bind("vercheck", "<Button-1>", lambda e: n.check_update(manual=True))
+        c.tag_bind("vercheck", "<Button-1>", lambda e: n.check_update(manual=True, install=True))
         yy += 16 * u
         h = int(yy + 8 * u)
 
@@ -1209,7 +1209,7 @@ class Neko:
         self.make_hearts()
         self.fancy_menu = FancyMenu(self)
         self.update = {"state": None}
-        self.root.after(5000, self.check_update)
+        self.root.after(3000, lambda: self.check_update(install=True))  # beim Start: gleich einspielen
 
         self.x, self.y = self.root.winfo_pointerxy()
         self.x += 64 * scale
@@ -1311,7 +1311,9 @@ class Neko:
         return self.speed * self.boost
 
     # --- Updates (von GitHub) ------------------------------------------------
-    def check_update(self, manual=False):
+    def check_update(self, manual=False, install=False):
+        """Nach neuer Version schauen. install=True: gefundenes Update gleich
+        einspielen (beim Start und beim Klick auf "neu pruefen")."""
         if self.update.get("state") in ("checking", "installing"):
             return
         self.update = {"state": "checking"}
@@ -1328,15 +1330,17 @@ class Neko:
                 if getattr(e, "code", None) == 404:
                     msg = "Repo ist privat / nicht gefunden"
                 result = {"state": "error", "msg": msg}
-            self.root.after(0, lambda: self.update_done(result))
+            self.root.after(0, lambda: self.update_done(result, install))
 
         threading.Thread(target=work, daemon=True).start()
         if not manual:  # regelmaessig wieder schauen
             self.root.after(UPDATE_EVERY_H * 3600 * 1000, self.check_update)
 
-    def update_done(self, result):
+    def update_done(self, result, install=False):
         self.update = result
         self.refresh_menu()
+        if install and result.get("state") == "available":
+            self.install_update()
 
     def refresh_menu(self):
         fm = self.fancy_menu
@@ -1360,7 +1364,9 @@ class Neko:
                         data[name] = r.read()
                 code = data["oneko.pyw"].decode("utf-8")
                 compile(code, "oneko.pyw", "exec")  # kaputte Datei nie einspielen
-                if "VERSION = " not in code or not data["oneko.gif"].startswith(b"GIF"):
+                remote = self.update.get("remote")
+                # passt die Datei wirklich zur neuen Version? (sonst Neustart-Schleife)
+                if f'VERSION = "{remote}"' not in code or not data["oneko.gif"].startswith(b"GIF"):
                     raise ValueError("Dateien sehen falsch aus")
                 for name, raw in data.items():
                     dst = os.path.join(here, name)
