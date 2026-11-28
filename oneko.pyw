@@ -679,6 +679,8 @@ class FancyMenu:
         cover.bind("<Escape>", lambda e: self.pipette_done())
         cover.update()
         self.cover_hwnd = int(cover.wm_frame(), 16)
+        self.cover_origin = (left, top)
+        self._hole = None
         SetWindowPos(self.cover_hwnd, -1, left, top, right - left, bottom - top, 0x0010)
         cover.focus_force()
 
@@ -721,7 +723,21 @@ class FancyMenu:
             return
         u = self.u
         px, py = self.n.root.winfo_pointerxy()
-        col = self.screen_color(px, py)
+        # Loch in der Decke, wo das Menue ist: dort klickt man ganz normal (+, Farben, ...)
+        if self.rect != self._hole:
+            self._hole = self.rect
+            ox, oy = self.cover_origin
+            x1, y1, x2, y2 = self.rect
+            g = ctypes.windll.gdi32
+            full = g.CreateRectRgn(0, 0, 32000, 32000)
+            hole = g.CreateRectRgn(x1 - ox, y1 - oy, x2 - ox, y2 - oy)
+            g.CombineRgn(full, full, hole, 4)  # RGN_DIFF
+            g.DeleteObject(hole)
+            ctypes.windll.user32.SetWindowRgn(ctypes.c_void_p(self.cover_hwnd), full, True)
+        x1, y1, x2, y2 = self.rect
+        over_menu = x1 <= px < x2 and y1 <= py < y2
+        _user32.ShowWindow(self.pv_hwnd, 0 if over_menu else 4)
+        col = None if over_menu else self.screen_color(px, py)
         if col:
             self.pip_color = col
             d = int(24 * u)
