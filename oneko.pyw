@@ -28,7 +28,7 @@ import urllib.request
 import zlib
 
 # --- Einstellungen ---------------------------------------------------------
-VERSION = "1.17"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
+VERSION = "1.18"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
 UPDATE_URL = "https://raw.githubusercontent.com/ReZYoshi/Oneko/main/"
 UPDATE_FILES = ["oneko.pyw", "oneko.gif", "LIES MICH.txt", "README.md"]
 UPDATE_EVERY_H = 6  # so oft im Hintergrund nach neuen Versionen schauen
@@ -1278,7 +1278,7 @@ class FancyMenu:
             c.create_text(w / 2, yy + 12 * u, text="Update wird geladen …", fill=UI["accent1"],
                           font=(self.font_text, 9, "bold"))  # fmt: skip
             yy += 30 * u
-        yy = self.row(yy, "power", "✕", "Beenden", n.root.destroy, danger=True)
+        yy = self.row(yy, "power", "✕", "Beenden", n.quit_app, danger=True)
         info = {"available": "Update da!", "current": "aktuell", "error": up.get("msg", "kein Update-Check möglich"),
                 "checking": "suche …", "installing": "lädt …"}.get(up.get("state"), "")  # fmt: skip
         c.create_text(w / 2, yy + 4 * u, text=f"Version {VERSION}  ·  " + (f"{info}  ·  " if info else "") + "neu prüfen", fill=UI["muted"],
@@ -1666,7 +1666,23 @@ class Neko:
         if exe.lower().endswith("python.exe"):
             exe = exe[:-10] + "pythonw.exe"
         subprocess.Popen([exe, script], cwd=os.path.dirname(script))
-        self.root.destroy()
+        self.quit_app()
+
+    def quit_app(self):
+        """Katze beenden. Bewusst ohne Tk-Aufraeumen: das stuerzt auf manchen
+        PCs ab ("Fatal Error: alloc: invalid block"). Einstellungen sind schon
+        gespeichert (jede Aenderung wird sofort gesichert)."""
+        save_settings(self.settings)
+        try:
+            ctypes.windll.winmm.timeEndPeriod(1)
+        except Exception:
+            pass
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        except Exception:
+            pass
+        os._exit(0)
 
     def home_target(self):
         # Katze liegt mit dem Bauch auf dem Kissen, egal wie gross sie ist
