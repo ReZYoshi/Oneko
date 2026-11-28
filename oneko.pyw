@@ -700,30 +700,159 @@ def color_wheel(d, border, bw):
     return img
 
 
-def tinted_sheet(sheet, fur):
-    """Katzenbild umfaerben: weisses Fell -> fur. Bei dunklem Fell wird der
-    schwarze Rand hell, sonst sieht man die Katze nicht mehr."""
+# --- Fellmuster ---------------------------------------------------------------
+# Jedes Einzelbild der Katze bekommt sein eigenes Koordinatensystem entlang der
+# Koerper-Achse (laengste Richtung der Fell-Pixel). So laufen Tiger-Streifen beim
+# Laufen quer ueber den Ruecken und beim Sitzen quer ueber die Brust, und Flecken
+# bleiben zwischen zwei Lauf-Bildern ungefaehr an derselben Stelle.
+PATTERNS = [("none", "Einfarbig"), ("tabby", "Tiger"), ("spots", "Flecken"), ("calico", "Glück"), ("points", "Siam")]
+DEFAULT_PATTERN_COLOR = "#c8762e"
+_SHEET_PX = {}
+_PATTERN_RUNS = {}
+
+
+def sheet_pixels(sheet):
+    """Farben aller Pixel (Zeilen-Listen), einmal gelesen und gemerkt."""
+    key = str(sheet)
+    if key not in _SHEET_PX:
+        rows = sheet.tk.splitlist(sheet.tk.call(sheet, "data", "-background", "#ff00fe"))
+        _SHEET_PX[key] = [sheet.tk.splitlist(r) for r in rows]
+    return _SHEET_PX[key]
+
+
+def _noise(x, y, seed):
+    """Weicher Zufallswert 0..1: gleiche Stelle -> gleicher Wert (Value-Noise)."""
+
+    def h(ix, iy):
+        n = (ix * 374761393 + iy * 668265263 + seed * 1442695041) & 0xFFFFFFFF
+        n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
+        return ((n ^ (n >> 16)) & 0xFFFF) / 0xFFFF
+
+    x0, y0 = math.floor(x), math.floor(y)
+    fx, fy = x - x0, y - y0
+    fx, fy = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy)
+    top = h(x0, y0) + (h(x0 + 1, y0) - h(x0, y0)) * fx
+    bot = h(x0, y0 + 1) + (h(x0 + 1, y0 + 1) - h(x0, y0 + 1)) * fx
+    return top + (bot - top) * fy
+
+
+def _pattern_class(pattern, along, across, r):
+    """Welche Farbe bekommt dieser Fell-Pixel? 0 = Fell, 1.. = Muster-Farben.
+    along/across: Lage entlang/quer zur Koerper-Achse, r: 0 Mitte .. 1 Rand."""
+    if pattern == "tabby":
+        band = along + 1.3 * math.sin(across * 0.45)
+        return 1 if band % 5 < 1.8 else 0
+    if pattern == "spots":
+        return 1 if _noise(along / 3.5 + 50, across / 3.5 + 50, 1) > 0.66 else 0
+    if pattern == "calico":
+        if _noise(along / 5 + 80, across / 5 + 80, 3) > 0.8:
+            return 2
+        return 1 if _noise(along / 6 + 20, across / 6 + 20, 2) > 0.6 else 0
+    if pattern == "points":
+        return max(0, min(3, round((r - 0.5) / 0.4 * 3)))
+    return 0
+
+
+def pattern_runs(sheet, pattern):
+    """Fuer jedes 32x32-Bild: Liste von (x0, y, x1, klasse) - gleichfarbige
+    Pixel-Stuecke einer Zeile. Klasse -1 = schwarzer Umriss. Haengt nur vom
+    Muster ab (nicht von den Farben) und wird deshalb gemerkt."""
+    key = (str(sheet), pattern)
+    if key in _PATTERN_RUNS:
+        return _PATTERN_RUNS[key]
+    px = sheet_pixels(sheet)
+    H, W = len(px), len(px[0]) if px else 0
+    tiles = {}
+    for ty in range(H // 32):
+        for tx in range(W // 32):
+            fur = [(x, y) for y in range(ty * 32, ty * 32 + 32) for x in range(tx * 32, tx * 32 + 32)
+                   if px[y][x] == "#ffffff"]  # fmt: skip
+            runs = []
+            cls = {}
+            if fur:
+                cx = sum(p[0] for p in fur) / len(fur)
+                cy = sum(p[1] for p in fur) / len(fur)
+                sxx = sum((p[0] - cx) ** 2 for p in fur)
+                syy = sum((p[1] - cy) ** 2 for p in fur)
+                sxy = sum((p[0] - cx) * (p[1] - cy) for p in fur)
+                ang = 0.5 * math.atan2(2 * sxy, sxx - syy)  # Koerper-Achse
+                ca, sa = math.cos(ang), math.sin(ang)
+                dmax = max(math.hypot(x - cx, y - cy) for x, y in fur) or 1
+                for x, y in fur:
+                    dx, dy = x - cx, y - cy
+                    along, across = dx * ca + dy * sa, -dx * sa + dy * ca
+                    cls[(x, y)] = _pattern_class(pattern, along, across, math.hypot(dx, dy) / dmax)
+            for y in range(ty * 32, ty * 32 + 32):
+                row = px[y]
+                x, x_end = tx * 32, tx * 32 + 32
+                while x < x_end:
+                    c = row[x]
+                    if c == "#000000":
+                        k = -1
+                    elif c == "#ffffff":
+                        k = cls[(x, y)]
+                    else:
+                        x += 1
+                        continue
+                    x0 = x
+                    while x < x_end and (row[x] == c) and (k == -1 or cls[(x, y)] == k):
+                        x += 1
+                    runs.append((x0, y, x, k))
+            tiles[(tx, ty)] = runs
+    _PATTERN_RUNS[key] = tiles
+    return tiles
+
+
+def fur_colors(fur, pattern, pcol):
+    """Farben je Klasse: [-1] = Umriss (None = schwarz lassen), [0] = Fell, 1.. = Muster."""
     fur = (fur or "#ffffff").lower()
-    if fur == "#ffffff":
-        return sheet
+    pcol = (pcol or DEFAULT_PATTERN_COLOR).lower()
     r, g, b = hex_to_rgb(fur)
     dark = 0.3 * r + 0.59 * g + 0.11 * b < 0.3
-    line = mix(fur, "#ffffff", 0.6) if dark else None
+    cols = {-1: mix(fur, "#ffffff", 0.6) if dark else None, 0: fur}
+    if pattern == "calico":
+        cols[1], cols[2] = pcol, mix(pcol, "#1a1418", 0.7)
+    elif pattern == "points":
+        cols[1], cols[2], cols[3] = mix(fur, pcol, 0.35), mix(fur, pcol, 0.7), pcol
+    else:
+        cols[1] = pcol
+    return cols
+
+
+def _paint_runs(img, runs, cols, dx=0, dy=0):
+    for x0, y, x1, k in runs:
+        col = cols.get(k)
+        if col is None or (k == 0 and col == "#ffffff"):
+            continue  # schwarzer Umriss bzw. weisses Fell bleiben wie im Bild
+        img.put(col, to=(x0 - dx, y - dy, x1 - dx, y + 1 - dy))
+
+
+def tinted_sheet(sheet, fur, pattern="none", pcol=None):
+    """Katzenbild umfaerben: weisses Fell -> fur, dazu ggf. ein Fellmuster in
+    pcol. Bei dunklem Fell wird der schwarze Rand hell, sonst sieht man die
+    Katze nicht mehr."""
+    fur = (fur or "#ffffff").lower()
+    if pattern not in dict(PATTERNS):
+        pattern = "none"
+    if fur == "#ffffff" and pattern == "none":
+        return sheet
+    cols = fur_colors(fur, pattern, pcol)
     out = tk.PhotoImage(width=sheet.width(), height=sheet.height())
     out.tk.call(out, "copy", sheet)
-    rows = sheet.tk.splitlist(sheet.tk.call(sheet, "data", "-background", "#ff00fe"))
-    for y, row in enumerate(rows):
-        px = sheet.tk.splitlist(row)
-        x, n = 0, len(px)
-        while x < n:
-            c = px[x]
-            if c == "#ffffff" or (line and c == "#000000"):
-                x0 = x
-                while x < n and px[x] == c:
-                    x += 1
-                out.put(fur if c == "#ffffff" else line, to=(x0, y, x, y + 1))
-            else:
-                x += 1
+    for runs in pattern_runs(sheet, pattern).values():
+        _paint_runs(out, runs, cols)
+    return out
+
+
+def tinted_tile(sheet, cell, fur, pattern, pcol):
+    """Ein einzelnes 32x32-Katzenbild mit Fell und Muster (fuer die Vorschau im Menue)."""
+    cx, cy = cell
+    out = tk.PhotoImage(width=32, height=32)
+    out.tk.call(out, "copy", sheet, "-from", cx * 32, cy * 32, cx * 32 + 32, cy * 32 + 32)
+    if pattern not in dict(PATTERNS):
+        pattern = "none"
+    cols = fur_colors(fur, pattern, pcol)
+    _paint_runs(out, pattern_runs(sheet, pattern)[(cx, cy)], cols, cx * 32, cy * 32)
     return out
 
 
@@ -760,7 +889,7 @@ class FancyMenu:
         self.win = None
         self.picking = False
         self.pip_wins = []
-        self.target = "bed"  # Farbkreis faerbt "bed" oder "cat"
+        self.target = "bed"  # Farbkreis faerbt "bed", "cat" (Fell) oder "pattern" (Muster)
         self.u = neko.root.winfo_fpixels("1i") / 96
         self.font = pick_font("Segoe UI Variable Display", "Segoe UI")
         self.font_text = pick_font("Segoe UI Variable Text", "Segoe UI")
@@ -845,15 +974,19 @@ class FancyMenu:
         self.page = page
         self.reopen()
 
-    # Farbe fuer Bett oder Katze ------------------------------------------------
+    # Farbe fuer Bett, Fell oder Muster -------------------------------------------
     def cur_color(self):
         if self.target == "cat":
             return self.n.settings.get("cat_color", "#ffffff")
+        if self.target == "pattern":
+            return self.n.settings.get("cat_pattern_color", DEFAULT_PATTERN_COLOR)
         return base_color(self.n.settings.get("color", "Lila"))
 
     def apply_color(self, col, save=True):
         if self.target == "cat":
             self.n.set_cat_color(col, save=save)
+        elif self.target == "pattern":
+            self.n.set_cat_color(col, save=save, key="cat_pattern_color")
         else:
             self.n.set_bed_color(col, save=save)
 
@@ -886,6 +1019,47 @@ class FancyMenu:
             c.create_text(px + pw / 2, y + h / 2, text=text, fill=col, font=(self.font_text, 8, "bold"), tags=tag)
             c.tag_bind(tag, "<Button-1>", lambda e, k=key: on_pick(k))
         return y + h + 8 * u
+
+    def pattern_picker(self, y):
+        """Fellmuster: eine kleine Katze pro Muster, Klick waehlt es aus."""
+        u, c, n, w = self.u, self.c, self.n, self.w
+        st = n.settings
+        cur = st.get("cat_pattern", "none")
+        fur = st.get("cat_color", "#ffffff")
+        pcol = st.get("cat_pattern_color", DEFAULT_PATTERN_COLOR)
+        x1, x2, gap = 14 * u, w - 14 * u, 5 * u
+        tw = (x2 - x1 - gap * (len(PATTERNS) - 1)) / len(PATTERNS)
+        th = 66 * u
+        z = max(1, round(u * 6))  # Katze in 1,5-facher Groesse (in Vierteln)
+        self.pattern_imgs = []
+        for i, (key, label) in enumerate(PATTERNS):
+            x = x1 + i * (tw + gap)
+            tag = f"pat{i}"
+            on = key == cur
+            if on:
+                normal = shape(tw, th, 12 * u, UI["card"], border=UI["accent2"], bw=1.5 * u)
+            else:
+                normal = shape(tw, th, 12 * u, UI["card"])
+            hot = shape(tw, th, 12 * u, UI["card_hover"], border=UI["border"], bw=1.0 * u)
+            bg = self.img(x, y, normal, tag)
+            cat = tinted_tile(n.sheet, SPRITES["idle"][0], fur, key, pcol)
+            big = tk.PhotoImage(width=32 * z, height=32 * z)
+            big.tk.call(big, "copy", cat, "-zoom", z, z)
+            img = tk.PhotoImage(width=8 * z, height=8 * z)
+            img.tk.call(img, "copy", big, "-subsample", 4, 4)
+            self.pattern_imgs.append(img)
+            c.create_image(round(x + tw / 2), round(y + 2 * u + 4 * z), image=img, tags=tag)
+            c.create_text(x + tw / 2, y + th - 10 * u, text=label, fill=UI["accent1"] if on else UI["text"],
+                          font=(self.font_text, 7, "bold"), tags=tag)  # fmt: skip
+            self.hover(tag, bg, normal, hot)
+            c.tag_bind(tag, "<Button-1>", lambda e, k=key: self.pick_pattern(k))
+        return y + th + 10 * u
+
+    def pick_pattern(self, key):
+        self.n.set_cat_pattern(key)
+        if key != "none" and self.target == "bed":
+            self.target = "pattern"  # gleich die Musterfarbe einstellen koennen
+        self.reopen()
 
     # Name aendern -------------------------------------------------------------
     def edit_name(self):
@@ -944,7 +1118,8 @@ class FancyMenu:
         rbg = self.img(rx, by, rn, "colreset")
         self.icon(rx + ps / 2, by + ps / 2, "reset", "↺", UI["text"], 10, "colreset")
         self.hover("colreset", rbg, rn, rh)
-        c.tag_bind("colreset", "<Button-1>", lambda e: (self.apply_color("#ffffff", save=True), self.reopen()))
+        reset_col = DEFAULT_PATTERN_COLOR if self.target == "pattern" else "#ffffff"
+        c.tag_bind("colreset", "<Button-1>", lambda e: (self.apply_color(reset_col, save=True), self.reopen()))
         cx, cy = w / 2, y + pad + R
         self.img(cx - R, cy - R, color_wheel(d, UI["border"], 2.0 * u), "wheel")
         self.wheel_geo = (cx, cy, R)
@@ -1337,7 +1512,9 @@ class FancyMenu:
                       bool(st.get("bed_always")), lambda k: (n.set_bed_always(k), self.reopen()))  # fmt: skip
 
         yy = self.section(yy, "AUSSEHEN")
-        yy = self.seg(yy, "FARBE", [("bed", "Bett"), ("cat", "Katze")], self.target, self.set_target)
+        yy = self.pattern_picker(yy)
+        yy = self.seg(yy, "FARBE", [("bed", "Bett"), ("cat", "Fell"), ("pattern", "Muster")], self.target,
+                      self.set_target)  # fmt: skip
         yy = self.wheel(yy)
         yy = self.swatches(yy)
         yy = self.seg(yy, "GRÖSSE", [(k, k) for k in CAT_SIZES], st.get("cat_size", "M"),
@@ -1549,7 +1726,8 @@ class Neko:
         g = math.gcd(z, sub)
         z, sub = z // g, sub // g
         size = 32 * z // sub
-        sheet = tinted_sheet(self.sheet, st.get("cat_color", "#ffffff"))
+        sheet = tinted_sheet(self.sheet, st.get("cat_color", "#ffffff"), st.get("cat_pattern", "none"),
+                             st.get("cat_pattern_color", DEFAULT_PATTERN_COLOR))  # fmt: skip
         frames = {}
         for name, cells in SPRITES.items():
             imgs = []
@@ -1591,12 +1769,18 @@ class Neko:
             self.place(resize=True)
             self.stack_windows()  # liegt sie im Bett: Bett-Rand wieder vor die Katze
 
-    def set_cat_color(self, col, save=True):
-        self.settings["cat_color"] = col
+    def set_cat_color(self, col, save=True, key="cat_color"):
+        """Fell- oder Musterfarbe (key="cat_pattern_color") aendern."""
+        self.settings[key] = col
         if save:
             save_settings(self.settings)
         if not self._cat_job:  # beim Ziehen im Farbkreis nicht jedes Mal neu bauen
             self._cat_job = self.root.after(40, lambda: self.build_cat(color_only=True))
+
+    def set_cat_pattern(self, pattern):
+        self.settings["cat_pattern"] = pattern
+        save_settings(self.settings)
+        self.build_cat(color_only=True)  # nur Bilder tauschen, nichts verschieben
 
     def set_cat_option(self, key, value):
         self.settings[key] = value

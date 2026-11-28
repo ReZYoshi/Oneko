@@ -56,7 +56,8 @@ Aufbau von `oneko.pyw` (von oben nach unten):
 1. Einstellbare Konstanten (Tempo, Farben, Zeiten für Futter/Spielen …)
 2. Windows-Helfer: DPI, Monitore, Vollbild-/Programm-Erkennung (`should_hide`), Fenster-Reihenfolge
 3. Pixel-Grafik in Code: Bett, Herz, Spielmaus, Napf, Hammer (`raster_image`/`art_image`),
-   Farb-Helfer, PNG-Erzeugung für Menü-Grafiken (`shape`, `color_wheel`)
+   Farb-Helfer, PNG-Erzeugung für Menü-Grafiken (`shape`, `color_wheel`), Fellmuster
+   (`PATTERNS`, `pattern_runs` – Muster entlang der Körperachse jedes Einzelbilds, `tinted_sheet`)
 4. `FancyMenu`: das Rechtsklick-Menü (Startseite, Einstellungs-Seite, Farbkreis, Pipette, Name)
 5. `Neko`: die Katze – `tick` (Verhalten, alle `FRAME_MS`) und `move_loop` (flüssiges Laufen,
    alle `MOVE_MS`), Bett, Aktivitäten (`activity` = `None`/`"eat"`/`"play"`), Streicheln,
