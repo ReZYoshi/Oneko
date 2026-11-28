@@ -44,6 +44,7 @@ BED_W, BED_H = 46, 23  # Bett-Groesse in Pixeln (vor Skalierung)
 PET_WIPES = 2  # Richtungswechsel
 PET_WINDOW = 1.2  # ... innerhalb von so vielen Sekunden
 HEART_COLORS = ("#ff5c8a", "#a3164a", "#ffd0de")  # Herz, Umriss, Glanz
+MAX_SAVED_COLORS = 6  # so viele Lieblingsfarben passen unter den Farbkreis
 HEART_COOLDOWN = 0.5  # Sekunden zwischen zwei Herzchen beim Streicheln
 SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "oneko_settings.json")
 
@@ -491,8 +492,67 @@ class FancyMenu:
         self.n.set_bed_color(col, save=release)
 
     # Oeffnen ------------------------------------------------------------------
-    def open(self, x, y):
+    def swatches(self, y):
+        """Gespeicherte Farben: + speichert die aktuelle, Klick waehlt, Rechtsklick loescht."""
+        u, c, n = self.u, self.c, self.n
+        saved = n.settings.get("saved_colors", [])
+        current = base_color(n.settings.get("color", "Lila"))
+        d, gap = 24 * u, 8 * u
+        x = 18 * u
+        # Plus-Knopf
+        pbg = c.create_oval(x, y, x + d, y + d, fill=UI["tile"], outline=UI["border"], tags="addcol")
+        c.create_text(x + d / 2, y + d / 2 - 1, text="+", fill=UI["text"], font=("Segoe UI", 12, "bold"), tags="addcol")
+        self.hover("addcol", pbg, UI["tile"], UI["card_hover"])
+        c.tag_bind("addcol", "<Button-1>", lambda e: self.save_color())
+        x += d + gap
+        for i, col in enumerate(saved[:MAX_SAVED_COLORS]):
+            tag = f"sw{i}"
+            sel = col.lower() == current.lower()
+            c.create_oval(x, y, x + d, y + d, fill=col, outline="#ffffff" if sel else UI["border"],
+                          width=max(2, int(2.5 * u)) if sel else 1, tags=tag)  # fmt: skip
+            c.tag_bind(tag, "<Button-1>", lambda e, col=col: self.use_color(col))
+            c.tag_bind(tag, "<Button-3>", lambda e, i=i: self.delete_color(i))
+            x += d + gap
+        if not saved:
+            c.create_text(x, y + d / 2, text="Farbe mit + speichern", anchor="w", fill=UI["muted"],
+                          font=("Segoe UI", 8))  # fmt: skip
+        return y + d + 12 * u
+
+    def save_color(self):
+        n = self.n
+        col = base_color(n.settings.get("color", "Lila"))
+        saved = [s for s in n.settings.get("saved_colors", []) if s.lower() != col.lower()]
+        saved.insert(0, col)
+        n.settings["saved_colors"] = saved[:MAX_SAVED_COLORS]
+        save_settings(n.settings)
+        self.reopen()
+
+    def use_color(self, col):
+        self.n.set_bed_color(col, save=True)
+        self.reopen()
+
+    def delete_color(self, i):
+        saved = list(self.n.settings.get("saved_colors", []))
+        if 0 <= i < len(saved):
+            saved.pop(i)
+            self.n.settings["saved_colors"] = saved
+            save_settings(self.n.settings)
+        self.reopen()
+
+    def reopen(self):
+        # Menue an derselben Stelle neu aufbauen (ohne es neu zu verschieben)
+        if getattr(self, "_reopen_job", None):
+            self.n.root.after_cancel(self._reopen_job)
+
+        def do():
+            self._reopen_job = None
+            self.open(*self.pos, exact=True)
+
+        self._reopen_job = self.n.root.after(1, do)
+
+    def open(self, x, y, exact=False):
         self.close()
+        self.pos = (x, y)
         n, u = self.n, self.u
         self.dragging = False
         self.w = w = int(244 * u)
@@ -511,6 +571,13 @@ class FancyMenu:
             status = "folgt deiner Maus"
         c.create_text(16 * u, yy, text="Oneko", anchor="nw", fill=UI["text"], font=("Segoe UI", 14, "bold"))
         c.create_text(16 * u, yy + 26 * u, text=status, anchor="nw", fill=UI["muted"], font=("Segoe UI", 9))
+        # Schliessen-Knopf oben rechts
+        cs = 28 * u
+        bx, by = w - 14 * u - cs, 14 * u
+        cbg = rrect(c, bx, by, bx + cs, by + cs, 9 * u, fill=UI["tile"], tags="close")
+        c.create_text(bx + cs / 2, by + cs / 2, text="✕", fill=UI["text"], font=("Segoe UI Symbol", 10), tags="close")
+        self.hover("close", cbg, UI["tile"], UI["card_hover"])
+        c.tag_bind("close", "<Button-1>", lambda e: self.close())
         yy += 54 * u
 
         # Hauptknopf mit Verlauf
@@ -528,6 +595,7 @@ class FancyMenu:
         c.create_text(18 * u, yy + 6 * u, text="B E T T - F A R B E", anchor="w", fill=UI["muted"],
                       font=("Segoe UI", 8, "bold"))  # fmt: skip
         yy = self.wheel(yy + 16 * u)
+        yy = self.swatches(yy)
 
         c.create_line(18 * u, yy, w - 18 * u, yy, fill="#3a3690")
         yy = self.row(yy + 8 * u, "✕", "Beenden", n.root.destroy, danger=True)
@@ -541,10 +609,14 @@ class FancyMenu:
 
         # Position: neben der Maus, aber im Bildschirm bleiben
         wa = work_area(x, y) or (0, 0, n.root.winfo_screenwidth(), n.root.winfo_screenheight())
-        px = min(max(wa[0] + 4, x + 6), wa[2] - w - 4)
-        py = min(max(wa[1] + 4, y + 6), wa[3] - h - 4)
+        off = 0 if exact else 6
+        px = min(max(wa[0] + 4, x + off), wa[2] - w - 4)
+        py = min(max(wa[1] + 4, y + off), wa[3] - h - 4)
+        self.pos = (px, py)
         win.geometry(f"{w}x{h}+{int(px)}+{int(py)}")
         win.update()
+        if self.win is not win:  # waehrenddessen schon wieder geschlossen/neu geoeffnet
+            return
         hwnd = int(win.wm_frame(), 16)
         SetWindowPos(hwnd, -1, int(px), int(py), 0, 0, 0x0011)
         try:  # Windows 11: runde Ecken und leuchtender Rand
