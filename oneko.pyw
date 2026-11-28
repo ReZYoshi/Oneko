@@ -760,7 +760,6 @@ class FancyMenu:
     def pipette_done(self):
         """Rechtsklick/Esc: Pipette aus, Menue bleibt offen."""
         self.stop_pipette()
-        self.armed = False  # gedrueckte Taste soll das Menue nicht schliessen
         self.reopen()
 
     def stop_pipette(self):
@@ -934,24 +933,7 @@ class FancyMenu:
         except Exception:
             pass
         self.rect = (int(px), int(py), int(px) + w, int(py) + h)
-        self.armed = False
-        self.watch()
-
-    def watch(self):
-        """Klick ausserhalb schliesst das Menue."""
-        if self.win is None:
-            return
-        ks = ctypes.windll.user32.GetAsyncKeyState
-        down = (ks(0x01) & 0x8000) or (ks(0x02) & 0x8000)
-        if not down:
-            self.armed = True  # erst nach dem Loslassen vom Rechtsklick scharf
-        elif self.armed and not self.dragging and not self.picking and not getattr(self, "moving", None):
-            px, py = self.n.root.winfo_pointerxy()
-            x1, y1, x2, y2 = self.rect
-            if not (x1 <= px < x2 and y1 <= py < y2):
-                self.close()
-                return
-        self.n.root.after(30, self.watch)
+        # Klick ausserhalb schliesst das Menue nicht (nur das X oben rechts)
 
 
 class Neko:

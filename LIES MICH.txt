@@ -30,7 +30,8 @@ Rechtsklick aufs Bett: verschieben, Farbe mit dem Farbkreis aussuchen, zurueck n
 Pipette (Stift oben rechts am Farbkreis): Linksklick irgendwo auf den
 Bildschirm nimmt diese Farbe fuers Bett (beliebig oft), Rechtsklick/Esc
 schaltet die Pipette wieder aus. Gefaellt dir die Farbe, mit + speichern.
-Das Menue laesst sich oben am Titel "Oneko" verschieben.
+Das Menue laesst sich oben am Titel "Oneko" verschieben und schliesst
+sich nur mit dem X oben rechts.
 Mit + Farben speichern; das kleine x an einer Farbe loescht sie wieder.
 
 Die Katze versteckt sich automatisch, wenn ein Spiel im Vollbild
