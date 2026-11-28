@@ -6,6 +6,7 @@ Bild: oneko.gif aus github.com/adryd325/oneko.js (MIT-Lizenz).
 Verhalten nachgebaut nach oneko.js; nur Python-Standardbibliothek.
 """
 
+import colorsys
 import ctypes
 import json
 import math
@@ -307,6 +308,273 @@ def make_click_through(hwnd):
     ctypes.windll.user32.SetWindowLongW(ctypes.c_void_p(hwnd), gwl_exstyle, style)
 
 
+# --- Farben ------------------------------------------------------------------
+def hex_to_rgb(h):
+    h = h.lstrip("#")
+    return tuple(int(h[i : i + 2], 16) / 255 for i in (0, 2, 4))
+
+
+def rgb_to_hex(r, g, b):
+    return "#%02x%02x%02x" % tuple(max(0, min(255, round(v * 255))) for v in (r, g, b))
+
+
+def mix(c1, c2, t):
+    a, b = hex_to_rgb(c1), hex_to_rgb(c2)
+    return rgb_to_hex(*(x + (y - x) * t for x, y in zip(a, b)))
+
+
+def shade(hex_color, dl, ds=0.0):
+    """Farbe heller (dl > 0) oder dunkler (dl < 0) machen."""
+    h, l, s = colorsys.rgb_to_hls(*hex_to_rgb(hex_color))
+    return rgb_to_hex(*colorsys.hls_to_rgb(h, max(0.0, min(1.0, l + dl)), max(0.0, min(1.0, s + ds))))
+
+
+def base_color(color):
+    """Gespeicherte Farbe (Name einer alten Vorlage oder #hex) -> #hex."""
+    if color in BED_THEMES:
+        return BED_THEMES[color][1]
+    if isinstance(color, str) and len(color) == 7 and color.startswith("#"):
+        return color
+    return BED_THEMES["Lila"][1]
+
+
+def theme_for(color):
+    """Aus einer Grundfarbe alle Bett-Farben ableiten (Glanz, Rand, dunkel, Streifen, Kante)."""
+    if color in BED_THEMES:
+        return BED_THEMES[color]
+    c = base_color(color)
+    h, l, s = colorsys.rgb_to_hls(*hex_to_rgb(c))
+    l = max(0.35, min(0.75, l))  # ganz weiss/schwarz sieht beim Korb nicht gut aus
+    c = rgb_to_hex(*colorsys.hls_to_rgb(h, l, s))
+    return (shade(c, 0.2, -0.05), c, shade(c, -0.1), shade(c, -0.17), shade(c, -0.27))
+
+
+# --- Menue im dunklen Glow-Stil ---------------------------------------------
+UI = {
+    "bg_top": "#2f2b7c",
+    "bg_bottom": "#1b1849",
+    "card": "#28256a",
+    "card_hover": "#3b37a0",
+    "tile": "#3d39a3",
+    "border": "#5b55d6",
+    "text": "#eeecff",
+    "muted": "#a8a3ea",
+    "accent1": "#f8a85a",
+    "accent2": "#ee6a90",
+    "danger": "#ff7a9a",
+}
+
+
+def rrect(c, x1, y1, x2, y2, r, **kw):
+    pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2,
+           x2 - r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]  # fmt: skip
+    return c.create_polygon(pts, smooth=True, **kw)
+
+
+class FancyMenu:
+    """Rechtsklick-Menue: dunkles Lila, Verlaufs-Knopf, Farbkreis fuers Bett."""
+
+    def __init__(self, neko):
+        self.n = neko
+        self.win = None
+        self.u = neko.root.winfo_fpixels("1i") / 96
+
+    def is_open(self):
+        return self.win is not None
+
+    def close(self):
+        if self.win is not None:
+            self.win.destroy()
+            self.win = None
+
+    def run(self, action):
+        self.close()
+        action()
+
+    # Bausteine -----------------------------------------------------------------
+    def hover(self, tag, item, normal, hot):
+        self.c.tag_bind(tag, "<Enter>", lambda e: self.c.itemconfig(item, fill=hot))
+        self.c.tag_bind(tag, "<Leave>", lambda e: self.c.itemconfig(item, fill=normal))
+
+    def gradient_pill(self, x1, y1, x2, y2, tag):
+        c, r = self.c, (y2 - y1) / 2
+        cy = (y1 + y2) / 2
+        lines = []
+        for x in range(int(x1), int(x2)):
+            if x < x1 + r:
+                d = x1 + r - x
+            elif x > x2 - r:
+                d = x - (x2 - r)
+            else:
+                d = 0
+            hh = math.sqrt(max(r * r - d * d, 0))
+            t = (x - x1) / (x2 - x1)
+            col = mix(UI["accent1"], UI["accent2"], t)
+            lines.append((c.create_line(x, cy - hh, x, cy + hh + 1, fill=col, tags=tag), col))
+        c.tag_bind(tag, "<Enter>", lambda e: [c.itemconfig(i, fill=mix(col, "#ffffff", 0.18)) for i, col in lines])
+        c.tag_bind(tag, "<Leave>", lambda e: [c.itemconfig(i, fill=col) for i, col in lines])
+
+    def row(self, y, icon, text, action, danger=False):
+        u, c, w = self.u, self.c, self.w
+        tag = f"row{y}"
+        x1, x2, h = 14 * u, w - 14 * u, 36 * u
+        bg = rrect(c, x1, y, x2, y + h, 12 * u, fill=UI["card"], tags=tag)
+        ts = 26 * u
+        tx, ty = x1 + 6 * u, y + (h - ts) / 2
+        rrect(c, tx, ty, tx + ts, ty + ts, 8 * u, fill=UI["tile"], tags=tag)
+        c.create_text(tx + ts / 2, ty + ts / 2, text=icon, fill=UI["danger"] if danger else UI["text"],
+                      font=("Segoe UI Symbol", 11), tags=tag)  # fmt: skip
+        c.create_text(tx + ts + 10 * u, y + h / 2, text=text, anchor="w",
+                      fill=UI["danger"] if danger else UI["text"], font=("Segoe UI Semibold", 10), tags=tag)  # fmt: skip
+        self.hover(tag, bg, UI["card"], UI["card_hover"])
+        c.tag_bind(tag, "<Button-1>", lambda e: self.run(action))
+        return y + h + 6 * u
+
+    # Farbkreis ----------------------------------------------------------------
+    def wheel(self, y):
+        u, c, w = self.u, self.c, self.w
+        d = int(124 * u)
+        R = d / 2
+        card_pad = 10 * u
+        rrect(c, 14 * u, y, w - 14 * u, y + d + 2 * card_pad, 14 * u, fill=UI["card"])
+        cx, cy = w / 2, y + card_pad + R
+        img = tk.PhotoImage(width=d, height=d)
+        rows = []
+        for py in range(d):
+            row = []
+            for px in range(d):
+                dx, dy = px + 0.5 - R, py + 0.5 - R
+                dist = math.hypot(dx, dy)
+                if dist > R:
+                    row.append(UI["card"])
+                    continue
+                hue = (math.atan2(-dy, dx) / (2 * math.pi)) % 1.0
+                row.append(rgb_to_hex(*colorsys.hsv_to_rgb(hue, dist / R, 1.0)))
+            rows.append("{" + " ".join(row) + "}")
+        img.put(" ".join(rows))
+        self.wheel_img = img
+        c.create_image(cx, cy, image=img, tags="wheel")
+        c.create_oval(cx - R, cy - R, cx + R, cy + R, outline=UI["border"], width=max(2, int(2 * u)))
+        self.wheel_geo = (cx, cy, R)
+        # Markierung auf der aktuellen Farbe
+        hh, ss, _ = colorsys.rgb_to_hsv(*hex_to_rgb(base_color(self.n.settings.get("color", "Lila"))))
+        mr = 8 * u
+        self.marker = c.create_oval(0, 0, mr * 2, mr * 2, outline="#ffffff", width=max(2, int(2.5 * u)),
+                                    fill=base_color(self.n.settings.get("color", "Lila")))  # fmt: skip
+        self.marker_r = mr
+        self.move_marker(cx + math.cos(hh * 2 * math.pi) * ss * R, cy - math.sin(hh * 2 * math.pi) * ss * R)
+        for tag in ("wheel",):
+            c.tag_bind(tag, "<Button-1>", lambda e: self.pick(e, False))
+        c.tag_bind(self.marker, "<Button-1>", lambda e: self.pick(e, False))
+        c.bind("<B1-Motion>", lambda e: self.pick(e, False) if self.dragging else None)
+        c.bind("<ButtonRelease-1>", lambda e: self.pick(e, True) if self.dragging else None)
+        return y + d + 2 * card_pad + 8 * u
+
+    def move_marker(self, x, y):
+        r = self.marker_r
+        self.c.coords(self.marker, x - r, y - r, x + r, y + r)
+        self.c.tag_raise(self.marker)
+
+    def pick(self, e, release):
+        cx, cy, R = self.wheel_geo
+        dx, dy = e.x - cx, e.y - cy
+        dist = math.hypot(dx, dy)
+        if not self.dragging and dist > R + 2:
+            return
+        self.dragging = not release
+        if dist > R:
+            dx, dy, dist = dx * R / dist, dy * R / dist, R
+        hue = (math.atan2(-dy, dx) / (2 * math.pi)) % 1.0
+        col = rgb_to_hex(*colorsys.hsv_to_rgb(hue, dist / R, 1.0))
+        self.move_marker(cx + dx, cy + dy)
+        self.c.itemconfig(self.marker, fill=col)
+        self.n.set_bed_color(col, save=release)
+
+    # Oeffnen ------------------------------------------------------------------
+    def open(self, x, y):
+        self.close()
+        n, u = self.n, self.u
+        self.dragging = False
+        self.w = w = int(244 * u)
+        win = tk.Toplevel(n.root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        c = tk.Canvas(win, width=w, height=10, highlightthickness=0, bd=0, bg=UI["bg_bottom"])
+        c.pack()
+        self.win, self.c = win, c
+
+        # Kopf
+        yy = 16 * u
+        if n.mode == "home":
+            status = "schläft im Körbchen  z z z" if n.arrived else "läuft zum Körbchen …"
+        else:
+            status = "folgt deiner Maus"
+        c.create_text(16 * u, yy, text="Oneko", anchor="nw", fill=UI["text"], font=("Segoe UI", 14, "bold"))
+        c.create_text(16 * u, yy + 26 * u, text=status, anchor="nw", fill=UI["muted"], font=("Segoe UI", 9))
+        yy += 54 * u
+
+        # Hauptknopf mit Verlauf
+        home = n.mode == "home"
+        ph = 40 * u
+        self.gradient_pill(14 * u, yy, w - 14 * u, yy + ph, "main")
+        c.create_text(w / 2, yy + ph / 2, text=("➜   KOMM MIT" if home else "☾   AB INS KÖRBCHEN"),
+                      fill="#ffffff", font=("Segoe UI", 10, "bold"), tags="main")  # fmt: skip
+        c.tag_bind("main", "<Button-1>", lambda e: self.run(n.go_follow if home else n.go_home))
+        yy += ph + 12 * u
+
+        yy = self.row(yy, "✥", "Bett verschieben", n.start_move_bed)
+        yy = self.row(yy, "↺", "Zurück nach oben rechts", n.reset_bed)
+
+        c.create_text(18 * u, yy + 6 * u, text="B E T T - F A R B E", anchor="w", fill=UI["muted"],
+                      font=("Segoe UI", 8, "bold"))  # fmt: skip
+        yy = self.wheel(yy + 16 * u)
+
+        c.create_line(18 * u, yy, w - 18 * u, yy, fill="#3a3690")
+        yy = self.row(yy + 8 * u, "✕", "Beenden", n.root.destroy, danger=True)
+        h = int(yy + 8 * u)
+
+        # Hintergrund-Verlauf ganz nach hinten
+        for i in range(0, h, 2):
+            line = c.create_line(0, i, w, i, fill=mix(UI["bg_top"], UI["bg_bottom"], i / h), width=2)
+            c.tag_lower(line)
+        c.config(height=h)
+
+        # Position: neben der Maus, aber im Bildschirm bleiben
+        wa = work_area(x, y) or (0, 0, n.root.winfo_screenwidth(), n.root.winfo_screenheight())
+        px = min(max(wa[0] + 4, x + 6), wa[2] - w - 4)
+        py = min(max(wa[1] + 4, y + 6), wa[3] - h - 4)
+        win.geometry(f"{w}x{h}+{int(px)}+{int(py)}")
+        win.update()
+        hwnd = int(win.wm_frame(), 16)
+        SetWindowPos(hwnd, -1, int(px), int(py), 0, 0, 0x0011)
+        try:  # Windows 11: runde Ecken und leuchtender Rand
+            dwm = ctypes.windll.dwmapi.DwmSetWindowAttribute
+            dwm(ctypes.c_void_p(hwnd), 33, ctypes.byref(ctypes.c_int(2)), 4)
+            br, bg, bb = (int(UI["border"][i : i + 2], 16) for i in (1, 3, 5))
+            dwm(ctypes.c_void_p(hwnd), 34, ctypes.byref(ctypes.c_int(br | bg << 8 | bb << 16)), 4)
+        except Exception:
+            pass
+        self.rect = (int(px), int(py), int(px) + w, int(py) + h)
+        self.armed = False
+        self.watch()
+
+    def watch(self):
+        """Klick ausserhalb schliesst das Menue."""
+        if self.win is None:
+            return
+        ks = ctypes.windll.user32.GetAsyncKeyState
+        down = (ks(0x01) & 0x8000) or (ks(0x02) & 0x8000)
+        if not down:
+            self.armed = True  # erst nach dem Loslassen vom Rechtsklick scharf
+        elif self.armed and not self.dragging:
+            px, py = self.n.root.winfo_pointerxy()
+            x1, y1, x2, y2 = self.rect
+            if not (x1 <= px < x2 and y1 <= py < y2):
+                self.close()
+                return
+        self.n.root.after(30, self.watch)
+
+
 class Neko:
     def __init__(self):
         self.root = tk.Tk()
@@ -344,18 +612,12 @@ class Neko:
         self.arrived = False
         self.hidden = False
 
-        self.menu = tk.Menu(self.root, tearoff=0)
-        self.menu.add_command(label="🛏  Geh in dein Bett", command=self.go_home)
-        self.menu.add_command(label="🐾  Komm mit", command=self.go_follow)
-        self.menu.add_separator()
-        self.menu.add_command(label="↔  Bett verschieben", command=self.start_move_bed)
-        self.menu.add_separator()
-        self.menu.add_command(label="Beenden", command=self.root.destroy)
         self.label.bind("<Button-3>", self.open_menu)
 
         self.make_bed()
         self.home_pos()  # beim 1. Start: Bett auf den Monitor legen, wo man gestartet hat
         self.make_hearts()
+        self.fancy_menu = FancyMenu(self)
 
         self.x, self.y = self.root.winfo_pointerxy()
         self.x += 64 * scale
@@ -415,32 +677,21 @@ class Neko:
         self.bed_visible = False
         self.paint_bed()
 
-        m = tk.Menu(self.root, tearoff=0)
-        m.add_command(label="↔  Bett verschieben", command=self.start_move_bed)
-        colors = tk.Menu(m, tearoff=0)
-        self.color_var = tk.StringVar(value=self.settings.get("color", "Lila"))
-        for name in BED_THEMES:
-            colors.add_radiobutton(label=name, variable=self.color_var, value=name, command=self.change_color)
-        m.add_cascade(label="🎨  Farbe", menu=colors)
-        m.add_command(label="⟲  Zurück nach oben rechts", command=self.reset_bed)
-        m.add_separator()
-        m.add_command(label="🛏  Katze: Geh in dein Bett", command=self.go_home)
-        m.add_command(label="🐾  Katze: Komm mit", command=self.go_follow)
-        m.add_separator()
-        m.add_command(label="Beenden", command=self.root.destroy)
-        self.bed_menu = m
-
     def paint_bed(self):
-        theme = self.settings.get("color", "Lila")
-        back, front = draw_bed(self.scale, BED_THEMES.get(theme, BED_THEMES["Lila"]))
+        back, front = draw_bed(self.scale, theme_for(self.settings.get("color", "Lila")))
         self.bed_imgs = (back, front)
         self.bed_back_label.config(image=back)
         self.bed_front_label.config(image=front)
 
-    def change_color(self):
-        self.settings["color"] = self.color_var.get()
-        save_settings(self.settings)
+    def set_bed_color(self, hex_color, save=True):
+        self.settings["color"] = hex_color
         self.paint_bed()
+        if not self.bed_visible:
+            self.show_bed(True)  # Vorschau: Bett kurz zeigen
+        if save:
+            save_settings(self.settings)
+            if self.mode != "home":
+                self.root.after(1500, self.hide_bed_if_unused)
 
     def raise_hwnd(self, hwnd):
         # HWND_TOPMOST, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
@@ -478,23 +729,13 @@ class Neko:
             self.raise_hwnd(self.hwnd)
 
     def open_menu(self, e):
-        if self.mode == "home" or self.moving_bed:
-            # Katze ist im/auf dem Weg ins Bett: ein Menue fuer Katze + Bett
-            self.open_bed_menu(e)
-            return
-        home = self.mode == "home"
-        self.menu.entryconfig(0, state="disabled" if home else "normal")
-        self.menu.entryconfig(1, state="normal" if home else "disabled")
-        self.menu.tk_popup(e.x_root, e.y_root)
+        self.fancy_menu.open(e.x_root, e.y_root)
 
     def open_bed_menu(self, e):
         if self.moving_bed:
             self.drop_bed()
             return
-        home = self.mode == "home"
-        self.bed_menu.entryconfig(4, state="disabled" if home else "normal")
-        self.bed_menu.entryconfig(5, state="normal" if home else "disabled")
-        self.bed_menu.tk_popup(e.x_root, e.y_root)
+        self.fancy_menu.open(e.x_root, e.y_root)
 
     # Bett verschieben: Bett klebt an der Maus, Linksklick stellt es ab
     def start_move_bed(self):
@@ -528,6 +769,9 @@ class Neko:
             self.root.after(1500, self.hide_bed_if_unused)
 
     def hide_bed_if_unused(self):
+        if self.fancy_menu.is_open():
+            self.root.after(1500, self.hide_bed_if_unused)  # Menue noch offen: Vorschau lassen
+            return
         if self.mode != "home" and not self.moving_bed:
             self.show_bed(False)
 
