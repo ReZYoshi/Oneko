@@ -23,6 +23,9 @@ Rechtsklick auf die Katze:
   - "Komm mit": sie wacht auf und folgt wieder deiner Maus.
   - "Beenden": Programm schliessen.
 
+Streicheln: Wenn die Katze still sitzt oder im Korb schlaeft, mit der
+Maus ein paar Mal schnell hin und her ueber sie wischen -> Herzchen!
+
 Rechtsklick aufs Bett: verschieben, Farbe aendern (Lila, Blau, Rosa,
 Gruen, Orange, Grau), zurueck nach oben rechts, Katze rufen.
 

@@ -11,6 +11,7 @@ import json
 import math
 import os
 import random
+import time
 import tkinter as tk
 
 # --- Einstellungen ---------------------------------------------------------
@@ -38,6 +39,10 @@ BED_THEMES = {
 CUSHION = ("#fff4dc", "#ecd3a6")  # Kissen, Kissen-Schatten
 OUTLINE = "#231f33"
 BED_W, BED_H = 46, 23  # Bett-Groesse in Pixeln (vor Skalierung)
+# Streicheln: so oft muss man ueber der stillen Katze hin und her wischen
+PET_WIPES = 2  # Richtungswechsel
+PET_WINDOW = 1.2  # ... innerhalb von so vielen Sekunden
+HEART_COLORS = ("#ff5c8a", "#a3164a", "#ffd0de")  # Herz, Umriss, Glanz
 SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "oneko_settings.json")
 
 # Position der Bilder im Sprite-Bild (Spalte, Zeile), wie in oneko.js
@@ -265,6 +270,42 @@ def draw_bed(scale, theme):
     return back, front
 
 
+HEART_MASK = [
+    ".XX.XX.",
+    "XXXXXXX",
+    "XXXXXXX",
+    ".XXXXX.",
+    "..XXX..",
+    "...X...",
+]
+
+
+def draw_heart(px):
+    """Pixel-Herz mit Umriss; px = Groesse eines Pixels."""
+    fill, edge, shine = HEART_COLORS
+    mask = {(x + 1, y + 1) for y, row in enumerate(HEART_MASK) for x, ch in enumerate(row) if ch == "X"}
+    w, h = len(HEART_MASK[0]) + 2, len(HEART_MASK) + 2
+    img = tk.PhotoImage(width=w * px, height=h * px)
+    for y in range(h):
+        for x in range(w):
+            if (x, y) in mask:
+                c = shine if (x, y) in ((2, 2), (2, 3)) else fill
+            elif any((x + a, y + b) in mask for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                c = edge
+            else:
+                continue
+            img.put(c, to=(x * px, y * px, (x + 1) * px, (y + 1) * px))
+    return img, w * px, h * px
+
+
+def make_click_through(hwnd):
+    """Fenster ignoriert Mausklicks (fuer die Herzchen)."""
+    gwl_exstyle = -20
+    style = ctypes.windll.user32.GetWindowLongW(ctypes.c_void_p(hwnd), gwl_exstyle)
+    style |= 0x00000020 | 0x00080000 | 0x08000000  # TRANSPARENT | LAYERED | NOACTIVATE
+    ctypes.windll.user32.SetWindowLongW(ctypes.c_void_p(hwnd), gwl_exstyle, style)
+
+
 class Neko:
     def __init__(self):
         self.root = tk.Tk()
@@ -313,6 +354,7 @@ class Neko:
 
         self.make_bed()
         self.home_pos()  # beim 1. Start: Bett auf den Monitor legen, wo man gestartet hat
+        self.make_hearts()
 
         self.x, self.y = self.root.winfo_pointerxy()
         self.x += 64 * scale
@@ -551,7 +593,96 @@ class Neko:
         self.idle_anim_frame = 0
 
     # --- Verhalten (wie oneko.js) -------------------------------------------
+    # --- Streicheln -------------------------------------------------------------
+    def make_hearts(self):
+        self.pet_until = 0.0
+        self.pet_flips = []
+        self.pet_dir = 0
+        self.pet_last_x = None
+        self.last_heart = 0.0
+        img, self.heart_w, self.heart_h = draw_heart(2 * self.scale)
+        self.heart_img = img
+        self.hearts = []
+        for _ in range(8):
+            win = tk.Toplevel(self.root)
+            win.overrideredirect(True)
+            win.attributes("-topmost", True)
+            win.attributes("-transparentcolor", KEY)
+            win.config(bg=KEY)
+            tk.Label(win, image=img, bg=KEY, bd=0, highlightthickness=0).pack()
+            win.geometry(f"{self.heart_w}x{self.heart_h}+-32000+-32000")
+            win.update()
+            hwnd = int(win.wm_frame(), 16)
+            make_click_through(hwnd)
+            self.hearts.append({"win": win, "hwnd": hwnd, "age": -1, "x": 0.0, "y": 0.0, "phase": 0.0})
+        self.root.after(30, self.pet_loop)
+
+    def can_pet(self):
+        if self.hidden or self.moving_bed or self.hwnd is None:
+            return False
+        if self.mode == "home":
+            return self.arrived  # schlaeft im Korb
+        mx, my = self.root.winfo_pointerxy()
+        return math.hypot(self.x - mx, self.y - my) < 48 * self.scale  # sitzt still
+
+    def pet_loop(self):
+        now = time.monotonic()
+        px, py = self.root.winfo_pointerxy()
+        half = self.size // 2 + 4 * self.scale
+        over = abs(px - self.x) <= half and abs(py - self.y) <= half
+        if over and self.can_pet():
+            if self.pet_last_x is not None:
+                dx = px - self.pet_last_x
+                if abs(dx) >= 2 * self.scale:
+                    d = 1 if dx > 0 else -1
+                    if self.pet_dir and d != self.pet_dir:
+                        self.pet_flips.append(now)
+                    self.pet_dir = d
+            self.pet_last_x = px
+            self.pet_flips = [t for t in self.pet_flips if now - t <= PET_WINDOW]
+            if len(self.pet_flips) >= PET_WIPES:
+                self.pet_until = now + 0.8
+                if now - self.last_heart > 0.25:
+                    self.last_heart = now
+                    self.spawn_heart()
+        else:
+            self.pet_last_x = None
+            self.pet_dir = 0
+            self.pet_flips = []
+        self.animate_hearts()
+        self.root.after(30, self.pet_loop)
+
+    def spawn_heart(self):
+        for h in self.hearts:
+            if h["age"] < 0:
+                h["age"] = 0
+                h["x"] = self.x + random.uniform(-10, 10) * self.scale
+                h["y"] = self.y - self.size // 2 + 2 * self.scale
+                h["phase"] = random.uniform(0, 6.28)
+                return
+
+    def animate_hearts(self):
+        for h in self.hearts:
+            if h["age"] < 0:
+                continue
+            h["age"] += 1
+            if h["age"] > 30:
+                h["age"] = -1
+                SetWindowPos(h["hwnd"], -1, -32000, -32000, 0, 0, 0x0011)
+                continue
+            h["y"] -= 1.3 * self.scale
+            x = h["x"] + math.sin(h["phase"] + h["age"] * 0.35) * 3 * self.scale
+            SetWindowPos(
+                h["hwnd"], -1, int(x - self.heart_w / 2), int(h["y"] - self.heart_h / 2), 0, 0, 0x0011
+            )
+
     def idle(self):
+        if time.monotonic() < self.pet_until:
+            # wird gestreichelt: Augen zu, zufrieden sitzen bleiben
+            self.idle_time += 1
+            self.reset_idle()
+            self.set_sprite("tired", 0)
+            return
         self.idle_time += 1
         if self.idle_time > 10 and random.randint(0, 199) == 0 and self.idle_anim is None:
             left, top, right, bottom = self.bounds()
