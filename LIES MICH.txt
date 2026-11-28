@@ -42,7 +42,7 @@ Katze anpassen (im selben Menue):
   - "GROESSE": S, M, L oder XL.
   - "TEMPO": Langsam, Normal oder Schnell.
   - "FPS": Low = ruckelig wie das Original, High = fluessig (60 Bilder/s).
-  - "ADAPTIV" an: ist die Maus weit weg, rennt sie bis zu 4x schneller,
+  - "ADAPTIV" an: ist die Maus weit weg, rennt sie mit kurzem Anlauf bis zu 2,5x schneller,
     in der Naehe wieder normales Tempo.
   - Name: auf den Stift neben dem Namen oben klicken, tippen, Enter.
 

@@ -25,7 +25,7 @@ import urllib.request
 import zlib
 
 # --- Einstellungen ---------------------------------------------------------
-VERSION = "1.11"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
+VERSION = "1.12"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
 UPDATE_URL = "https://raw.githubusercontent.com/ReZYoshi/Oneko/main/"
 UPDATE_FILES = ["oneko.pyw", "oneko.gif", "LIES MICH.txt", "README.md"]
 UPDATE_EVERY_H = 6  # so oft im Hintergrund nach neuen Versionen schauen
@@ -33,7 +33,8 @@ UPDATE_EVERY_H = 6  # so oft im Hintergrund nach neuen Versionen schauen
 SPEED = 10  # Pixel pro Schritt (vor Skalierung)
 AUTO_NEAR = 200  # Auto-Tempo: bis zu diesem Abstand normales Tempo (Pixel vor Skalierung)
 AUTO_RAMP = 250  # je so viele Pixel mehr Abstand: +1x Tempo
-AUTO_MAX = 4.0  # hoechstens so viel schneller
+AUTO_MAX = 2.5  # hoechstens so viel schneller (gilt fuer jede Tempo-Stufe)
+AUTO_ACCEL = 1.0  # Anlauf: so viel schneller pro Sekunde (1.0 = in 1,5 s von 1x auf 2,5x)
 FRAME_MS = 100  # Zeit pro Animations-Bild in Millisekunden (Beine, Schlafen ...)
 MAX_LEG_STEPS = 9  # hoechstens so viele Bein-Wechsel pro Sekunde (auch beim Rennen)
 MOVE_MS = 16  # Laufen wird so oft neu gezeichnet (16 ms = ca. 60 FPS, fluessig)
@@ -1223,6 +1224,8 @@ class Neko:
         self.place()
         self.root.after(FRAME_MS, self.tick)
         self.moving = False
+        self.walking_low = False
+        self.boost = 1.0
         self.walk_dist = 0.0
         self.last_move = time.perf_counter()
         try:  # Windows-Timer genauer stellen, sonst schafft after() nur ca. 32 FPS
@@ -1292,6 +1295,16 @@ class Neko:
         if dist <= near:
             return self.speed
         return self.speed * min(AUTO_MAX, 1 + (dist - near) / (AUTO_RAMP * self.scale))
+
+    def eased_speed(self, dist, dt_ms):
+        """Wie step_speed, aber mit Anlauf: schneller wird sie nur nach und nach,
+        langsamer sofort."""
+        target = self.step_speed(dist) / self.speed
+        if target > self.boost:
+            self.boost = min(target, self.boost + AUTO_ACCEL * dt_ms / 1000)
+        else:
+            self.boost = target
+        return self.speed * self.boost
 
     # --- Updates (von GitHub) ------------------------------------------------
     def check_update(self, manual=False):
@@ -1729,7 +1742,9 @@ class Neko:
         dy = self.y - my
         dist = math.hypot(dx, dy)
 
+        was_moving = self.moving or self.walking_low
         self.moving = False
+        self.walking_low = False
         if self.mode == "home" and dist <= self.speed:
             # angekommen: aufs Kissen setzen und schlafen, bis man sie weckt
             if not self.arrived:
@@ -1750,7 +1765,10 @@ class Neko:
             elif self.settings.get("fps", "high") == "low":
                 # Low FPS: wie das Original, 10 Spruenge pro Sekunde
                 self.set_sprite(self.direction(dx, dy, dist), self.frame_count)
-                step = self.step_speed(dist)
+                if not was_moving:
+                    self.boost = 1.0
+                self.walking_low = True
+                step = self.eased_speed(dist, FRAME_MS)
                 self.x -= dx / dist * step
                 self.y -= dy / dist * step
                 left, top, right, bottom = self.bounds()
@@ -1760,6 +1778,8 @@ class Neko:
                 self.place()
             else:
                 self.set_sprite(self.direction(dx, dy, dist), int(self.walk_dist))
+                if not was_moving:
+                    self.boost = 1.0  # aus dem Stand: Anlauf nehmen
                 self.moving = True  # das eigentliche Laufen macht move_loop (fluessig)
 
         self.root.after(FRAME_MS, self.tick)
@@ -1791,7 +1811,7 @@ class Neko:
             dx, dy = self.x - mx, self.y - my
             dist = math.hypot(dx, dy)
             if dist > 0.5:
-                cur = self.step_speed(dist)
+                cur = self.eased_speed(dist, dt)
                 step = min(dist, cur * dt / FRAME_MS)
                 self.x -= dx / dist * step
                 self.y -= dy / dist * step
