@@ -43,6 +43,7 @@ BED_W, BED_H = 46, 23  # Bett-Groesse in Pixeln (vor Skalierung)
 PET_WIPES = 2  # Richtungswechsel
 PET_WINDOW = 1.2  # ... innerhalb von so vielen Sekunden
 HEART_COLORS = ("#ff5c8a", "#a3164a", "#ffd0de")  # Herz, Umriss, Glanz
+HEART_COOLDOWN = 0.5  # Sekunden zwischen zwei Herzchen beim Streicheln
 SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "oneko_settings.json")
 
 # Position der Bilder im Sprite-Bild (Spalte, Zeile), wie in oneko.js
@@ -642,7 +643,7 @@ class Neko:
             self.pet_flips = [t for t in self.pet_flips if now - t <= PET_WINDOW]
             if len(self.pet_flips) >= PET_WIPES:
                 self.pet_until = now + 0.8
-                if now - self.last_heart > 0.25:
+                if now - self.last_heart > HEART_COOLDOWN:
                     self.last_heart = now
                     self.spawn_heart()
         else:
