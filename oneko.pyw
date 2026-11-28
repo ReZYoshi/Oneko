@@ -155,6 +155,10 @@ def should_hide(own_hwnd):
     fg = _user32.GetForegroundWindow()
     if not fg or fg == own_hwnd:
         return False
+    pid = ctypes.c_ulong()
+    _user32.GetWindowThreadProcessId(fg, ctypes.byref(pid))
+    if pid.value == os.getpid():
+        return False  # eigenes Fenster (Menue, Pipette) ist kein Spiel
     cls = ctypes.create_unicode_buffer(256)
     _user32.GetClassNameW(fg, cls, 256)
     if cls.value in ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
@@ -563,8 +567,11 @@ class FancyMenu:
         # Pipetten-Knopf oben rechts in der Karte
         ps = 30 * u
         bx, by = w - 14 * u - 8 * u - ps, y + 8 * u
-        pn = shape(ps, ps, 10 * u, UI["tile"])
-        ph = shape(ps, ps, 10 * u, UI["card_hover"], border=UI["border"], bw=1.0 * u)
+        if self.picking:  # aktiv: farbig hervorheben
+            pn = ph = shape(ps, ps, 10 * u, None, grad=(UI["accent1"], UI["accent2"]))
+        else:
+            pn = shape(ps, ps, 10 * u, UI["tile"])
+            ph = shape(ps, ps, 10 * u, UI["card_hover"], border=UI["border"], bw=1.0 * u)
         pbg = self.img(bx, by, pn, "pipette")
         self.icon(bx + ps / 2, by + ps / 2, "pipette", "✎", UI["text"], 10, "pipette")
         self.hover("pipette", pbg, pn, ph)
@@ -667,23 +674,24 @@ class FancyMenu:
         cover.attributes("-alpha", 0.01)
         tk.Frame(cover, bg="#000000", cursor="crosshair").pack(fill="both", expand=True)
         cover.geometry(f"{right - left}x{bottom - top}+{left}+{top}")
-        cover.bind("<Button-1>", lambda e: self.finish_pipette(True))
-        cover.bind("<Button-3>", lambda e: self.finish_pipette(False))
-        cover.bind("<Escape>", lambda e: self.finish_pipette(False))
+        cover.bind("<Button-1>", lambda e: self.pipette_take())
+        cover.bind("<Button-3>", lambda e: self.pipette_done())
+        cover.bind("<Escape>", lambda e: self.pipette_done())
         cover.update()
-        SetWindowPos(int(cover.wm_frame(), 16), -1, left, top, right - left, bottom - top, 0x0010)
+        self.cover_hwnd = int(cover.wm_frame(), 16)
+        SetWindowPos(self.cover_hwnd, -1, left, top, right - left, bottom - top, 0x0010)
         cover.focus_force()
 
         pv = tk.Toplevel(n.root)
         pv.overrideredirect(True)
         pv.attributes("-topmost", True)
-        self.pv_w, self.pv_h = int(124 * u), int(40 * u)
+        self.pv_w, self.pv_h = int(150 * u), int(40 * u)
         pc = tk.Canvas(pv, width=self.pv_w, height=self.pv_h, highlightthickness=0, bd=0, bg=UI["bg_top"])
         pc.pack()
         self.pv_dot = pc.create_image(int(8 * u), int(8 * u), anchor="nw")
         self.pv_text = pc.create_text(int(40 * u), self.pv_h / 2, anchor="w", fill=UI["text"],
                                       font=(self.font_text, 10, "bold"))  # fmt: skip
-        pc.create_text(int(40 * u), self.pv_h - 2 * u, anchor="sw", text="Klick = nehmen", fill=UI["muted"],
+        pc.create_text(int(40 * u), self.pv_h - 2 * u, anchor="sw", text="Links: nehmen · Rechts: fertig", fill=UI["muted"],
                        font=(self.font_text, 7))  # fmt: skip
         pv.update()
         self.pv_hwnd = int(pv.wm_frame(), 16)
@@ -696,6 +704,7 @@ class FancyMenu:
         self.pip_wins = [cover, pv]
         self.pip_color = "#000000"
         self.pipette_loop()
+        self.reopen()  # Knopf als aktiv zeigen
 
     def screen_color(self, x, y):
         dc = ctypes.windll.user32.GetDC(0)
@@ -719,16 +728,24 @@ class FancyMenu:
             self.pv_img = shape(d, d, d / 2, col, border="#ffffff", bw=2.0 * u, cache=False)
             self.pv_canvas.itemconfig(self.pv_dot, image=self.pv_img)
             self.pv_canvas.itemconfig(self.pv_text, text=col.upper())
+        # Decke bleibt ueber dem Bett (das sich sonst regelmaessig nach vorne holt)
+        SetWindowPos(self.cover_hwnd, -1, 0, 0, 0, 0, 0x0013)
         # Vorschau rechts unter dem Mauszeiger (nicht direkt drunter, sonst misst sie sich selbst)
         SetWindowPos(self.pv_hwnd, -1, int(px + 20 * u), int(py + 20 * u), 0, 0, 0x0011)
         self.n.root.after(30, self.pipette_loop)
 
-    def finish_pipette(self, take):
-        col = self.pip_color
-        self.stop_pipette()
-        if take and col:
-            self.n.set_bed_color(col, save=True)
+    def pipette_take(self):
+        """Linksklick: Farbe in den Farbkreis und aufs Bett, Pipette bleibt an.
+        Speichern geht danach selbst mit +."""
+        if self.pip_color:
+            self.n.set_bed_color(self.pip_color, save=True)
             self.reopen()
+
+    def pipette_done(self):
+        """Rechtsklick/Esc: Pipette aus, Menue bleibt offen."""
+        self.stop_pipette()
+        self.armed = False  # gedrueckte Taste soll das Menue nicht schliessen
+        self.reopen()
 
     def stop_pipette(self):
         self.picking = False
