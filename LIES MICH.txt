@@ -41,7 +41,7 @@ Katze anpassen (im selben Menue):
   - Pfeil-Knopf oben links am Farbkreis: zurueck auf weiss.
   - "GROESSE": S, M, L oder XL.
   - "TEMPO": Langsam, Normal oder Schnell.
-  - "TURBO" an: ist die Maus weit weg, rennt sie bis zu 4x schneller,
+  - "ADAPTIV" an: ist die Maus weit weg, rennt sie bis zu 4x schneller,
     in der Naehe wieder normales Tempo.
   - Name: auf den Stift neben dem Namen oben klicken, tippen, Enter.
 

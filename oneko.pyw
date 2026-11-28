@@ -25,7 +25,7 @@ import urllib.request
 import zlib
 
 # --- Einstellungen ---------------------------------------------------------
-VERSION = "1.7"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
+VERSION = "1.8"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
 UPDATE_URL = "https://raw.githubusercontent.com/ReZYoshi/Oneko/main/"
 UPDATE_FILES = ["oneko.pyw", "oneko.gif", "LIES MICH.txt", "README.md"]
 UPDATE_EVERY_H = 6  # so oft im Hintergrund nach neuen Versionen schauen
@@ -34,7 +34,8 @@ SPEED = 10  # Pixel pro Schritt (vor Skalierung)
 AUTO_NEAR = 200  # Auto-Tempo: bis zu diesem Abstand normales Tempo (Pixel vor Skalierung)
 AUTO_RAMP = 250  # je so viele Pixel mehr Abstand: +1x Tempo
 AUTO_MAX = 4.0  # hoechstens so viel schneller
-FRAME_MS = 100  # Zeit pro Bild in Millisekunden
+FRAME_MS = 100  # Zeit pro Animations-Bild in Millisekunden (Beine, Schlafen ...)
+MOVE_MS = 16  # Laufen wird so oft neu gezeichnet (16 ms = ca. 60 FPS, fluessig)
 SCALE = 0  # 0 = automatisch nach Bildschirm-Skalierung, sonst 1, 2, 3 ...
 KEY = "#ff00ff"  # Farbe, die unsichtbar gemacht wird
 # Katze verstecken, solange ein Programm im Vollbild vorne ist (Spiele, Videos)
@@ -1105,7 +1106,7 @@ class FancyMenu:
         yy = self.seg(yy, "TEMPO", [(k, k) for k in CAT_SPEEDS], n.settings.get("cat_speed", "Normal"),
                       lambda k: (n.set_cat_option("cat_speed", k), self.reopen()))  # fmt: skip
 
-        yy = self.seg(yy, "TURBO", [(False, "Aus"), (True, "An")],
+        yy = self.seg(yy, "ADAPTIV", [(False, "Aus"), (True, "An")],
                       bool(n.settings.get("auto_speed", False)),
                       lambda k: (n.set_cat_option("auto_speed", k), self.reopen()))  # fmt: skip
 
@@ -1218,6 +1219,13 @@ class Neko:
         self.set_sprite("idle", 0)
         self.place()
         self.root.after(FRAME_MS, self.tick)
+        self.moving = False
+        self.last_move = time.perf_counter()
+        try:  # Windows-Timer genauer stellen, sonst schafft after() nur ca. 32 FPS
+            ctypes.windll.winmm.timeBeginPeriod(1)
+        except Exception:
+            pass
+        self.root.after(MOVE_MS, self.move_loop)
 
     # --- Katze anpassen (Fell, Groesse, Tempo) ---------------------------------
     def build_cat(self):
@@ -1700,6 +1708,7 @@ class Neko:
             if self.mode == "home" or self.moving_bed:
                 self.show_bed(not hide)
         if hide:
+            self.moving = False
             self.root.after(FRAME_MS * 3, self.tick)
             return
 
@@ -1716,6 +1725,7 @@ class Neko:
         dy = self.y - my
         dist = math.hypot(dx, dy)
 
+        self.moving = False
         if self.mode == "home" and dist <= self.speed:
             # angekommen: aufs Kissen setzen und schlafen, bis man sie weckt
             if not self.arrived:
@@ -1744,8 +1754,25 @@ class Neko:
                 elif dx / dist < -0.5:
                     direction += "E"
                 self.set_sprite(direction, self.frame_count)
+                self.moving = True  # das eigentliche Laufen macht move_loop (fluessig)
 
-                step = self.step_speed(dist)
+        self.root.after(FRAME_MS, self.tick)
+
+    def move_loop(self):
+        """Laeuft ca. 60x pro Sekunde und schiebt die Katze in kleinen Schritten
+        weiter. Gleiches Tempo wie vorher (speed pro FRAME_MS), nur fluessiger."""
+        now = time.perf_counter()
+        dt = min(50.0, (now - self.last_move) * 1000)
+        self.last_move = now
+        if self.moving and not self.hidden:
+            if self.mode == "home":
+                mx, my = self.home_target()
+            else:
+                mx, my = self.root.winfo_pointerxy()
+            dx, dy = self.x - mx, self.y - my
+            dist = math.hypot(dx, dy)
+            if dist > 0.5:
+                step = min(dist, self.step_speed(dist) * dt / FRAME_MS)
                 self.x -= dx / dist * step
                 self.y -= dy / dist * step
                 left, top, right, bottom = self.bounds()
@@ -1753,8 +1780,7 @@ class Neko:
                 self.x = min(max(left + half, self.x), right - half)
                 self.y = min(max(top + half, self.y), bottom - half)
                 self.place()
-
-        self.root.after(FRAME_MS, self.tick)
+        self.root.after(MOVE_MS, self.move_loop)
 
     def run(self):
         self.root.mainloop()
