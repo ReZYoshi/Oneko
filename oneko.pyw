@@ -8,6 +8,7 @@ Verhalten nachgebaut nach oneko.js; nur Python-Standardbibliothek.
 
 import colorsys
 import ctypes
+import faulthandler
 import json
 import math
 import os
@@ -16,6 +17,7 @@ import random
 import re
 import shutil
 import time
+import traceback
 import base64
 import struct
 import tkinter as tk
@@ -28,7 +30,7 @@ import urllib.request
 import zlib
 
 # --- Einstellungen ---------------------------------------------------------
-VERSION = "1.18"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
+VERSION = "1.19"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
 UPDATE_URL = "https://raw.githubusercontent.com/ReZYoshi/Oneko/main/"
 UPDATE_FILES = ["oneko.pyw", "oneko.gif", "LIES MICH.txt", "README.md"]
 UPDATE_EVERY_H = 6  # so oft im Hintergrund nach neuen Versionen schauen
@@ -116,6 +118,42 @@ SPRITES = {
     "W": [(4, 2), (4, 3)],
     "NW": [(1, 0), (1, 1)],
 }
+
+# Fenster-Reihenfolge in einem Rutsch setzen (sonst flackert es kurz)
+_u32 = ctypes.windll.user32
+_u32.BeginDeferWindowPos.restype = ctypes.c_void_p
+_u32.DeferWindowPos.restype = ctypes.c_void_p
+_u32.DeferWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p] + [ctypes.c_int] * 4 + [ctypes.c_uint]
+_u32.EndDeferWindowPos.argtypes = [ctypes.c_void_p]
+_u32.GetWindow.restype = ctypes.c_void_p
+_u32.GetWindow.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+_u32.GetTopWindow.restype = ctypes.c_void_p
+_u32.GetTopWindow.argtypes = [ctypes.c_void_p]
+
+
+def set_window_order(hwnds):
+    """hwnds von oben nach unten, alle ganz nach vorne (topmost). Ist die
+    Reihenfolge schon richtig, passiert nichts."""
+    hwnds = [h for h in hwnds if h]
+    if not hwnds:
+        return
+    ok = _u32.GetTopWindow(None) == hwnds[0]
+    for a, b in zip(hwnds, hwnds[1:]):
+        if not ok:
+            break
+        ok = _u32.GetWindow(a, 2) == b  # GW_HWNDNEXT: direkt darunter
+    if ok:
+        return
+    hdwp = _u32.BeginDeferWindowPos(len(hwnds))
+    after = ctypes.c_void_p(-1)  # HWND_TOPMOST
+    for h in hwnds:
+        if hdwp:
+            # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+            hdwp = _u32.DeferWindowPos(hdwp, h, after, 0, 0, 0, 0, 0x0013)
+        after = h
+    if hdwp:
+        _u32.EndDeferWindowPos(hdwp)
+
 
 # Scharfe Koordinaten auch bei Windows-Skalierung (125 %, 150 % ...)
 DPI_SETUP = "keiner"
@@ -1506,7 +1544,7 @@ class Neko:
         self.root.after(MOVE_MS, self.move_loop)
 
     # --- Katze anpassen (Fell, Groesse, Tempo) ---------------------------------
-    def build_cat(self):
+    def build_cat(self, color_only=False):
         self._cat_job = None
         st = self.settings
         f = CAT_SIZES.get(st.get("cat_size", "M"), 1.0)
@@ -1532,6 +1570,13 @@ class Neko:
             frames[name] = imgs
         self.tinted = sheet
         self.frames, self.size = frames, size
+        if color_only and self.hwnd is not None:
+            # nur neue Fellfarbe: Bilder tauschen, nichts verschieben (sonst
+            # rutscht sie im Koerbchen vor den Bett-Rand und flackert)
+            if not self.flat_until:
+                self.current = None
+                self.set_sprite(*self.cur_sprite)
+            return
         self.bs = self.scale * f  # Bett waechst mit der Katze
         if getattr(self, "bed_back", None) is not None:
             self.bw, self.bh = round(BED_W * self.bs), round(BED_H * self.bs)
@@ -1548,13 +1593,14 @@ class Neko:
             if self.mode == "home" and self.arrived:
                 self.x, self.y = self.home_target()
             self.place(resize=True)
+            self.stack_windows()  # liegt sie im Bett: Bett-Rand wieder vor die Katze
 
     def set_cat_color(self, col, save=True):
         self.settings["cat_color"] = col
         if save:
             save_settings(self.settings)
         if not self._cat_job:  # beim Ziehen im Farbkreis nicht jedes Mal neu bauen
-            self._cat_job = self.root.after(40, self.build_cat)
+            self._cat_job = self.root.after(40, lambda: self.build_cat(color_only=True))
 
     def set_cat_option(self, key, value):
         self.settings[key] = value
@@ -1682,6 +1728,11 @@ class Neko:
             sys.stderr.flush()
         except Exception:
             pass
+        try:  # sofort hart beenden, Tk bekommt davon nichts mehr mit
+            k32 = ctypes.windll.kernel32
+            k32.TerminateProcess(ctypes.c_void_p(k32.GetCurrentProcess()), 0)
+        except Exception:
+            pass
         os._exit(0)
 
     def home_target(self):
@@ -1775,7 +1826,7 @@ class Neko:
             self.bed_back_hwnd = int(self.bed_back.wm_frame(), 16)
             self.bed_front_hwnd = int(self.bed_front.wm_frame(), 16)
         for h in (self.bed_back_hwnd, self.bed_front_hwnd):
-            SetWindowPos(h, -1, x, y, 0, 0, 0x0011)
+            SetWindowPos(h, -1, x, y, 0, 0, 0x0015)
         if getattr(self, "extras_ready", False):
             self.place_bowl()
             self.show_toy()
@@ -1783,27 +1834,29 @@ class Neko:
 
     def stack_windows(self):
         """Katze vor dem Bett; liegt sie drin, kommt der Bett-Rand vor die Katze.
-        Beim Fressen steht der Napf vor ihr, Namensschild ganz oben."""
+        Beim Fressen steht der Napf vor ihr, Namensschild ganz oben.
+        Alles in einem Schritt, damit nichts kurz falsch herum zu sehen ist."""
         ready = getattr(self, "extras_ready", False)
         eating = ready and self.activity == "eat" and self.at_target
+        up = []  # von unten nach oben
         if self.bed_visible:
-            self.raise_hwnd(self.bed_back_hwnd)
+            up.append(self.bed_back_hwnd)
             if ready and not eating:
-                self.raise_hwnd(self.bowl["hwnd"])
+                up.append(self.bowl["hwnd"])
         if ready and self.toy["shown"] and not self.toy_carried:
-            self.raise_hwnd(self.toy["hwnd"])
+            up.append(self.toy["hwnd"])
+        front = self.bed_front_hwnd if self.bed_visible else None
         if self.mode == "home" and self.arrived and not self.moving_bed:
-            self.raise_hwnd(self.hwnd)
-            self.raise_hwnd(self.bed_front_hwnd)
+            up += [self.hwnd, front]
         else:
-            self.raise_hwnd(self.bed_front_hwnd)
-            self.raise_hwnd(self.hwnd)
+            up += [front, self.hwnd]
         if eating and self.bed_visible:
-            self.raise_hwnd(self.bowl["hwnd"])
+            up.append(self.bowl["hwnd"])
         if ready and self.toy_carried:
-            self.raise_hwnd(self.toy["hwnd"])  # im Maul: vor der Katze
+            up.append(self.toy["hwnd"])  # im Maul: vor der Katze
         if ready and self.tag_text:
-            self.raise_hwnd(self.tag_hwnd)
+            up.append(self.tag_hwnd)
+        set_window_order(up[::-1])
 
     def open_menu(self, e):
         self.fancy_menu.open(e.x_root, e.y_root)
@@ -1829,7 +1882,7 @@ class Neko:
         self.settings["bed"] = [int(hx), int(hy)]
         x, y = self.bed_topleft(hx, hy)
         for h in (self.bed_back_hwnd, self.bed_front_hwnd):
-            SetWindowPos(h, -1, x, y, 0, 0, 0x0011)
+            SetWindowPos(h, -1, x, y, 0, 0, 0x0015)
         self.place_bowl()
         self.show_toy()
         self.root.after(15, self.move_bed_step)
@@ -1936,7 +1989,9 @@ class Neko:
             if not ov["shown"]:
                 ov["win"].deiconify()
                 ov["shown"] = True
-            SetWindowPos(ov["hwnd"], -1, int(x), int(y), 0, 0, 0x0011)
+            # Napf und Spielmaus: Reihenfolge macht stack_windows
+            keep = ov is getattr(self, "bowl", None) or ov is getattr(self, "toy", None)
+            SetWindowPos(ov["hwnd"], -1, int(x), int(y), 0, 0, 0x0015 if keep else 0x0011)
         elif ov["shown"]:
             ov["win"].withdraw()
             ov["shown"] = False
@@ -2045,7 +2100,7 @@ class Neko:
         left, t, right, bottom = self.bounds()
         x = min(max(left, x), right - w)
         y = max(t, y)
-        SetWindowPos(self.tag_hwnd, -1, x, y, w, h, 0x0010)
+        SetWindowPos(self.tag_hwnd, -1, x, y, w, h, 0x0014)
 
     def update_tag(self, now, over):
         if self.hidden or self.moving_bed:
@@ -2441,11 +2496,12 @@ class Neko:
             self.root.geometry(f"{self.size}x{self.size}+{x}+{y}")
             self.root.update()  # erst danach gibt es das echte Windows-Fenster
             self.hwnd = int(self.root.wm_frame(), 16)
-        # HWND_TOPMOST = -1, SWP_NOSIZE | SWP_NOACTIVATE = 0x0001 | 0x0010
+        # Nur verschieben, Reihenfolge nicht anfassen (SWP_NOZORDER 0x0004):
+        # die setzt stack_windows, sonst rutscht die Katze kurz vor den Bett-Rand
         if resize:
-            SetWindowPos(self.hwnd, -1, x, y, self.size, self.size, 0x0010)
+            SetWindowPos(self.hwnd, -1, x, y, self.size, self.size, 0x0014)
         else:
-            SetWindowPos(self.hwnd, -1, x, y, 0, 0, 0x0011)
+            SetWindowPos(self.hwnd, -1, x, y, 0, 0, 0x0015)
 
     def set_sprite(self, name, frame):
         self.cur_sprite = (name, frame)
@@ -2727,5 +2783,35 @@ class Neko:
         self.root.mainloop()
 
 
+CRASH_LOG = None
+
+
+def start_crash_log(neko):
+    """Stuerzt die Katze ab, steht in %APPDATA%/Oneko/crash.log, wo genau."""
+    global CRASH_LOG
+    try:
+        path = os.path.join(os.path.dirname(SETTINGS_FILE), "crash.log")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if os.path.exists(path) and os.path.getsize(path) > 200_000:
+            os.replace(path, path + ".alt")
+        f = open(path, "a", encoding="utf-8")
+        tkv = neko.root.tk.call("info", "patchlevel")
+        f.write(f"\n--- Start {time.strftime('%Y-%m-%d %H:%M:%S')}  Oneko {VERSION}  "
+                f"Python {sys.version.split()[0]}  Tk {tkv}\n")  # fmt: skip
+        f.flush()
+        faulthandler.enable(file=f, all_threads=True)  # schwere Abstuerze (Fatal Error)
+
+        def report(exc, val, tb):  # normale Fehler in der Katze
+            f.write(time.strftime("%H:%M:%S ") + "".join(traceback.format_exception(exc, val, tb)))
+            f.flush()
+
+        neko.root.report_callback_exception = report
+        CRASH_LOG = f
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
-    Neko().run()
+    cat = Neko()
+    start_crash_log(cat)
+    cat.run()
