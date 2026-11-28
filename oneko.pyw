@@ -25,7 +25,7 @@ import urllib.request
 import zlib
 
 # --- Einstellungen ---------------------------------------------------------
-VERSION = "1.10"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
+VERSION = "1.11"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
 UPDATE_URL = "https://raw.githubusercontent.com/ReZYoshi/Oneko/main/"
 UPDATE_FILES = ["oneko.pyw", "oneko.gif", "LIES MICH.txt", "README.md"]
 UPDATE_EVERY_H = 6  # so oft im Hintergrund nach neuen Versionen schauen
@@ -1107,6 +1107,8 @@ class FancyMenu:
         yy = self.seg(yy, "TEMPO", [(k, k) for k in CAT_SPEEDS], n.settings.get("cat_speed", "Normal"),
                       lambda k: (n.set_cat_option("cat_speed", k), self.reopen()))  # fmt: skip
 
+        yy = self.seg(yy, "FPS", [("low", "Low (10)"), ("high", "High (60)")], n.settings.get("fps", "high"),
+                      lambda k: (n.set_cat_option("fps", k), self.reopen()))  # fmt: skip
         yy = self.seg(yy, "ADAPTIV", [(False, "Aus"), (True, "An")],
                       bool(n.settings.get("auto_speed", False)),
                       lambda k: (n.set_cat_option("auto_speed", k), self.reopen()))  # fmt: skip
@@ -1745,6 +1747,17 @@ class Neko:
             if self.idle_time > 1:
                 self.set_sprite("alert", 0)
                 self.idle_time = min(self.idle_time, 7) - 1
+            elif self.settings.get("fps", "high") == "low":
+                # Low FPS: wie das Original, 10 Spruenge pro Sekunde
+                self.set_sprite(self.direction(dx, dy, dist), self.frame_count)
+                step = self.step_speed(dist)
+                self.x -= dx / dist * step
+                self.y -= dy / dist * step
+                left, top, right, bottom = self.bounds()
+                half = self.size // 2
+                self.x = min(max(left + half, self.x), right - half)
+                self.y = min(max(top + half, self.y), bottom - half)
+                self.place()
             else:
                 self.set_sprite(self.direction(dx, dy, dist), int(self.walk_dist))
                 self.moving = True  # das eigentliche Laufen macht move_loop (fluessig)
