@@ -11,6 +11,7 @@ import ctypes
 import json
 import math
 import os
+import queue
 import random
 import re
 import shutil
@@ -27,7 +28,7 @@ import urllib.request
 import zlib
 
 # --- Einstellungen ---------------------------------------------------------
-VERSION = "1.16"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
+VERSION = "1.17"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
 UPDATE_URL = "https://raw.githubusercontent.com/ReZYoshi/Oneko/main/"
 UPDATE_FILES = ["oneko.pyw", "oneko.gif", "LIES MICH.txt", "README.md"]
 UPDATE_EVERY_H = 6  # so oft im Hintergrund nach neuen Versionen schauen
@@ -1469,6 +1470,11 @@ class Neko:
         self.make_hearts()
         self.fancy_menu = FancyMenu(self)
         self.update = {"state": None}
+        # Neben-Threads (Update-Suche) duerfen Tk nie selbst anfassen, sonst stuerzt
+        # Tk ab ("alloc: invalid block"). Sie legen Auftraege hier rein, das
+        # Hauptprogramm holt sie ab.
+        self.inbox = queue.SimpleQueue()
+        self.root.after(200, self.check_inbox)
         self.root.after(3000, lambda: self.check_update(install=True))  # beim Start: gleich einspielen
 
         self.x, self.y = self.root.winfo_pointerxy()
@@ -1594,11 +1600,20 @@ class Neko:
                 if getattr(e, "code", None) == 404:
                     msg = "Repo ist privat / nicht gefunden"
                 result = {"state": "error", "msg": msg}
-            self.root.after(0, lambda: self.update_done(result, install))
+            self.inbox.put(lambda: self.update_done(result, install))
 
         threading.Thread(target=work, daemon=True).start()
         if not manual:  # regelmaessig wieder schauen
             self.root.after(UPDATE_EVERY_H * 3600 * 1000, self.check_update)
+
+    def check_inbox(self):
+        while True:
+            try:
+                job = self.inbox.get_nowait()
+            except queue.Empty:
+                break
+            job()
+        self.root.after(200, self.check_inbox)
 
     def update_done(self, result, install=False):
         self.update = result
@@ -1639,9 +1654,9 @@ class Neko:
                     with open(dst + ".new", "wb") as f:
                         f.write(raw)
                     os.replace(dst + ".new", dst)
-                self.root.after(0, self.restart)
+                self.inbox.put(self.restart)
             except Exception:
-                self.root.after(0, lambda: self.update_done({"state": "error", "msg": "Update fehlgeschlagen"}))
+                self.inbox.put(lambda: self.update_done({"state": "error", "msg": "Update fehlgeschlagen"}))
 
         threading.Thread(target=work, daemon=True).start()
 
