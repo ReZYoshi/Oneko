@@ -6,6 +6,7 @@ Bild: oneko.gif aus github.com/adryd325/oneko.js (MIT-Lizenz).
 Verhalten nachgebaut nach oneko.js; nur Python-Standardbibliothek.
 """
 
+import base64
 import colorsys
 import ctypes
 import faulthandler
@@ -16,18 +17,17 @@ import queue
 import random
 import re
 import shutil
-import time
-import traceback
-import base64
 import struct
-import tkinter as tk
-import tkinter.font as tkfont
 import subprocess
 import sys
 import threading
+import time
+import traceback
 import urllib.parse
 import urllib.request
 import zlib
+import tkinter as tk
+import tkinter.font as tkfont
 
 # --- Einstellungen ---------------------------------------------------------
 VERSION = "1.19"  # bei jeder neuen Version hochzaehlen UND version.txt anpassen
@@ -1484,63 +1484,59 @@ class Neko:
         here = os.path.dirname(os.path.abspath(__file__))
         self.sheet = tk.PhotoImage(file=os.path.join(here, "oneko.gif"))
         self.settings = load_settings()
-        self.mode = "follow"
-        self.arrived = False
-        self.hwnd = None
-        self.cur_sprite = ("idle", 0)
-        self._cat_job = None
-        self.build_cat()
 
+        # Zustand der Katze (alles hier, bevor irgendwas davon gelesen wird)
+        self.hwnd = None  # Windows-Fenster der Katze, gibt es erst nach dem 1. place()
+        self.mode = "follow"  # "follow" = Maus folgen, "home" = zum Schlafplatz
+        self.arrived = False  # sitzt schon im Koerbchen
+        self.hidden = False  # versteckt (Vollbild-Spiel o. Ae.)
+        self.activity = None  # None, "eat" (zum Napf) oder "play" (Spielmaus)
+        self.flat_until = 0.0  # nach dem Hammer: bis dahin platt
+        self.moving_bed = False
+        self.cur_sprite = ("idle", 0)
+        self.current = None  # gerade angezeigtes Bild
+        self.frame_count = 0
+        self.idle_time = 0
+        self.idle_anim = None
+        self.idle_anim_frame = 0
+        self.moving = False  # move_loop laeuft gerade (fluessiges Laufen)
+        self.walking_low = False  # laeuft im Low-FPS-Modus (Spruenge in tick)
+        self.boost = 1.0  # Auto-Tempo, waechst beim Anlauf
+        self.walk_dist = 0.0
+        self.last_move = time.perf_counter()
+        self._cat_job = None
+        self.x, self.y = self.root.winfo_pointerxy()
+        self.x += 64 * scale
+
+        self.build_cat()
         self.label = tk.Label(self.root, bg=KEY, bd=0, highlightthickness=0)
         self.label.pack()
-
-        self.mode = "follow"  # "follow" = Maus folgen, "home" = zum Schlafplatz
-        self.moving_bed = False
-        self.arrived = False
-        self.hidden = False
-        self.activity = None  # None, "eat" (zum Napf) oder "play" (Spielmaus)
-        self.flat_until = 0.0
-
         self.label.bind("<Button-3>", self.open_menu)
 
         self.make_bed()
         self.home_pos()  # beim 1. Start: Bett auf den Monitor legen, wo man gestartet hat
         self.make_hearts()
         self.fancy_menu = FancyMenu(self)
+        self.make_extras()
+
         self.update = {"state": None}
         # Neben-Threads (Update-Suche) duerfen Tk nie selbst anfassen, sonst stuerzt
         # Tk ab ("alloc: invalid block"). Sie legen Auftraege hier rein, das
         # Hauptprogramm holt sie ab.
         self.inbox = queue.SimpleQueue()
-        self.root.after(200, self.check_inbox)
-        self.root.after(3000, lambda: self.check_update(install=True))  # beim Start: gleich einspielen
-
-        self.x, self.y = self.root.winfo_pointerxy()
-        self.x += 64 * scale
-        self.frame_count = 0
-        self.idle_time = 0
-        self.idle_anim = None
-        self.idle_anim_frame = 0
-        self.current = None
-        self.hwnd = None
-        self.hidden = False
-        self.arrived = False
-        self.make_extras()
 
         self.set_sprite("idle", 0)
         self.place()
         if self.bed_wanted():
             self.show_bed(True)  # "Bett immer da"
-        self.root.after(FRAME_MS, self.tick)
-        self.moving = False
-        self.walking_low = False
-        self.boost = 1.0
-        self.walk_dist = 0.0
-        self.last_move = time.perf_counter()
         try:  # Windows-Timer genauer stellen, sonst schafft after() nur ca. 32 FPS
             ctypes.windll.winmm.timeBeginPeriod(1)
         except Exception:
             pass
+
+        self.root.after(200, self.check_inbox)
+        self.root.after(3000, lambda: self.check_update(install=True))  # beim Start: gleich einspielen
+        self.root.after(FRAME_MS, self.tick)
         self.root.after(MOVE_MS, self.move_loop)
 
     # --- Katze anpassen (Fell, Groesse, Tempo) ---------------------------------
@@ -1702,6 +1698,7 @@ class Neko:
                     os.replace(dst + ".new", dst)
                 self.inbox.put(self.restart)
             except Exception:
+                log_error("Update fehlgeschlagen")
                 self.inbox.put(lambda: self.update_done({"state": "error", "msg": "Update fehlgeschlagen"}))
 
         threading.Thread(target=work, daemon=True).start()
@@ -2784,6 +2781,17 @@ class Neko:
 
 
 CRASH_LOG = None
+
+
+def log_error(what):
+    """Aktuellen Fehler ins crash.log schreiben (geht auch aus Neben-Threads,
+    fasst Tk nicht an). Ohne crash.log passiert nichts."""
+    try:
+        if CRASH_LOG is not None:
+            CRASH_LOG.write(time.strftime("%H:%M:%S ") + what + ":\n" + traceback.format_exc())
+            CRASH_LOG.flush()
+    except Exception:
+        pass
 
 
 def start_crash_log(neko):
