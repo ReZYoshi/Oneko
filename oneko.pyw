@@ -13,7 +13,11 @@ import math
 import os
 import random
 import time
+import base64
+import struct
 import tkinter as tk
+import tkinter.font as tkfont
+import zlib
 
 # --- Einstellungen ---------------------------------------------------------
 SPEED = 10  # Pixel pro Schritt (vor Skalierung)
@@ -366,10 +370,127 @@ UI = {
 }
 
 
-def rrect(c, x1, y1, x2, y2, r, **kw):
-    pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2,
-           x2 - r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]  # fmt: skip
-    return c.create_polygon(pts, smooth=True, **kw)
+# Weiche Kanten: Formen werden als Bild mit Transparenz (PNG) berechnet.
+# Tk zeichnet Kreise und Ecken sonst ohne Kantenglaettung (pixelig).
+def _rgb255(h):
+    h = h.lstrip("#")
+    return tuple(int(h[i : i + 2], 16) for i in (0, 2, 4))
+
+
+def png_image(w, h, rgba):
+    """RGBA-Bytes -> tk.PhotoImage (ueber ein selbst gebautes PNG, ohne Pillow)."""
+    stride = w * 4
+    raw = b"".join(b"\x00" + bytes(rgba[y * stride : (y + 1) * stride]) for y in range(h))
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    data = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(raw, 6))
+        + chunk(b"IEND", b"")
+    )
+    return tk.PhotoImage(data=base64.b64encode(data))
+
+
+_SHAPES = {}
+
+
+def shape(w, h, r, fill, border=None, bw=0.0, grad=None, cache=True):
+    """Abgerundetes Rechteck (r = h/2 -> Pille, w = h und r = w/2 -> Kreis) mit
+    weichen Kanten. fill/border als #hex, grad = (#links, #rechts) fuer Verlauf."""
+    w, h = max(1, int(round(w))), max(1, int(round(h)))
+    key = (w, h, round(r, 2), fill, border, round(bw, 2), grad)
+    if cache and key in _SHAPES:
+        return _SHAPES[key]
+    f = _rgb255(fill) if fill else (0, 0, 0)
+    b = _rgb255(border) if border else None
+    g = (_rgb255(grad[0]), _rgb255(grad[1])) if grad else None
+    hw, hh = w / 2, h / 2
+    r = min(r, hw, hh)
+    buf = bytearray(w * h * 4)
+    i = 0
+    for y in range(h):
+        qy = abs(y + 0.5 - hh) - hh + r
+        for x in range(w):
+            qx = abs(x + 0.5 - hw) - hw + r
+            d = math.hypot(max(qx, 0.0), max(qy, 0.0)) + min(max(qx, qy), 0.0) - r
+            ao = 0.5 - d
+            if ao <= 0:
+                i += 4
+                continue
+            ao = 1.0 if ao > 1 else ao
+            if g:
+                t = x / (w - 1 or 1)
+                fc = tuple(g[0][k] + (g[1][k] - g[0][k]) * t for k in range(3))
+            else:
+                fc = f
+            if b and bw > 0:
+                ai = min(max(0.5 - (d + bw), 0.0), 1.0)
+                col = tuple((b[k] * (ao - ai) + fc[k] * ai) / ao for k in range(3))
+            else:
+                col = fc
+            buf[i] = int(col[0])
+            buf[i + 1] = int(col[1])
+            buf[i + 2] = int(col[2])
+            buf[i + 3] = int(ao * 255)
+            i += 4
+    img = png_image(w, h, buf)
+    if cache:
+        _SHAPES[key] = img
+    return img
+
+
+def color_wheel(d, border, bw):
+    """Farbkreis (Farbton rundherum, nach innen heller) mit weichem Rand."""
+    key = ("wheel", d, border, bw)
+    if key in _SHAPES:
+        return _SHAPES[key]
+    R = d / 2
+    b = _rgb255(border)
+    buf = bytearray(d * d * 4)
+    i = 0
+    for py in range(d):
+        dy = py + 0.5 - R
+        for px in range(d):
+            dx = px + 0.5 - R
+            dist = math.hypot(dx, dy)
+            sd = dist - R
+            ao = 0.5 - sd
+            if ao <= 0:
+                i += 4
+                continue
+            ao = 1.0 if ao > 1 else ao
+            hue = (math.atan2(-dy, dx) / (2 * math.pi)) % 1.0
+            rr, gg, bb = colorsys.hsv_to_rgb(hue, min(dist / R, 1.0), 1.0)
+            ai = min(max(0.5 - (sd + bw), 0.0), 1.0)
+            col = [(b[k] * (ao - ai) + c * 255 * ai) / ao for k, c in enumerate((rr, gg, bb))]
+            buf[i : i + 4] = bytes((int(col[0]), int(col[1]), int(col[2]), int(ao * 255)))
+            i += 4
+    img = png_image(d, d, buf)
+    _SHAPES[key] = img
+    return img
+
+
+def pick_font(*names):
+    fams = set(tkfont.families())
+    for n in names:
+        if n in fams:
+            return n
+    return "Segoe UI"
+
+
+# Moderne Windows-Symbole (Segoe Fluent Icons / Segoe MDL2 Assets)
+ICONS = {
+    "close": "",
+    "move": "",
+    "reset": "",
+    "add": "",
+    "power": "",
+    "moon": "",
+    "go": "",
+}
 
 
 class FancyMenu:
@@ -379,6 +500,10 @@ class FancyMenu:
         self.n = neko
         self.win = None
         self.u = neko.root.winfo_fpixels("1i") / 96
+        self.font = pick_font("Segoe UI Variable Display", "Segoe UI")
+        self.font_text = pick_font("Segoe UI Variable Text", "Segoe UI")
+        self.icon_font = pick_font("Segoe Fluent Icons", "Segoe MDL2 Assets")
+        self.has_icons = self.icon_font in ("Segoe Fluent Icons", "Segoe MDL2 Assets")
 
     def is_open(self):
         return self.win is not None
@@ -393,87 +518,67 @@ class FancyMenu:
         action()
 
     # Bausteine -----------------------------------------------------------------
+    def img(self, x, y, image, tags=()):
+        return self.c.create_image(round(x), round(y), image=image, anchor="nw", tags=tags)
+
+    def icon(self, x, y, key, fallback, color, size=10, tags=()):
+        if self.has_icons:
+            return self.c.create_text(x, y, text=ICONS[key], fill=color, font=(self.icon_font, size), tags=tags)
+        return self.c.create_text(x, y, text=fallback, fill=color, font=("Segoe UI Symbol", size), tags=tags)
+
     def hover(self, tag, item, normal, hot):
-        self.c.tag_bind(tag, "<Enter>", lambda e: self.c.itemconfig(item, fill=hot))
-        self.c.tag_bind(tag, "<Leave>", lambda e: self.c.itemconfig(item, fill=normal))
+        self.c.tag_bind(tag, "<Enter>", lambda e: self.c.itemconfig(item, image=hot))
+        self.c.tag_bind(tag, "<Leave>", lambda e: self.c.itemconfig(item, image=normal))
 
-    def gradient_pill(self, x1, y1, x2, y2, tag):
-        c, r = self.c, (y2 - y1) / 2
-        cy = (y1 + y2) / 2
-        lines = []
-        for x in range(int(x1), int(x2)):
-            if x < x1 + r:
-                d = x1 + r - x
-            elif x > x2 - r:
-                d = x - (x2 - r)
-            else:
-                d = 0
-            hh = math.sqrt(max(r * r - d * d, 0))
-            t = (x - x1) / (x2 - x1)
-            col = mix(UI["accent1"], UI["accent2"], t)
-            lines.append((c.create_line(x, cy - hh, x, cy + hh + 1, fill=col, tags=tag), col))
-        c.tag_bind(tag, "<Enter>", lambda e: [c.itemconfig(i, fill=mix(col, "#ffffff", 0.18)) for i, col in lines])
-        c.tag_bind(tag, "<Leave>", lambda e: [c.itemconfig(i, fill=col) for i, col in lines])
-
-    def row(self, y, icon, text, action, danger=False):
+    def row(self, y, icon_key, fallback, text, action, danger=False):
         u, c, w = self.u, self.c, self.w
-        tag = f"row{y}"
-        x1, x2, h = 14 * u, w - 14 * u, 36 * u
-        bg = rrect(c, x1, y, x2, y + h, 12 * u, fill=UI["card"], tags=tag)
-        ts = 26 * u
-        tx, ty = x1 + 6 * u, y + (h - ts) / 2
-        rrect(c, tx, ty, tx + ts, ty + ts, 8 * u, fill=UI["tile"], tags=tag)
-        c.create_text(tx + ts / 2, ty + ts / 2, text=icon, fill=UI["danger"] if danger else UI["text"],
-                      font=("Segoe UI Symbol", 11), tags=tag)  # fmt: skip
-        c.create_text(tx + ts + 10 * u, y + h / 2, text=text, anchor="w",
-                      fill=UI["danger"] if danger else UI["text"], font=("Segoe UI Semibold", 10), tags=tag)  # fmt: skip
-        self.hover(tag, bg, UI["card"], UI["card_hover"])
+        tag = f"row{int(y)}"
+        x1, x2, h = 14 * u, w - 14 * u, 38 * u
+        rw = x2 - x1
+        normal = shape(rw, h, 12 * u, UI["card"])
+        hot = shape(rw, h, 12 * u, UI["card_hover"], border=UI["border"], bw=1.0 * u)
+        bg = self.img(x1, y, normal, tag)
+        ts = 28 * u
+        tx, ty = x1 + 5 * u, y + (h - ts) / 2
+        self.img(tx, ty, shape(ts, ts, 9 * u, UI["tile"]), tag)
+        col = UI["danger"] if danger else UI["text"]
+        self.icon(tx + ts / 2, ty + ts / 2, icon_key, fallback, col, 10, tag)
+        c.create_text(tx + ts + 11 * u, y + h / 2, text=text, anchor="w", fill=col,
+                      font=(self.font_text, 10, "bold" if danger else "normal"), tags=tag)  # fmt: skip
+        self.hover(tag, bg, normal, hot)
         c.tag_bind(tag, "<Button-1>", lambda e: self.run(action))
         return y + h + 6 * u
 
     # Farbkreis ----------------------------------------------------------------
     def wheel(self, y):
         u, c, w = self.u, self.c, self.w
-        d = int(124 * u)
+        d = int(128 * u)
         R = d / 2
-        card_pad = 10 * u
-        rrect(c, 14 * u, y, w - 14 * u, y + d + 2 * card_pad, 14 * u, fill=UI["card"])
-        cx, cy = w / 2, y + card_pad + R
-        img = tk.PhotoImage(width=d, height=d)
-        rows = []
-        for py in range(d):
-            row = []
-            for px in range(d):
-                dx, dy = px + 0.5 - R, py + 0.5 - R
-                dist = math.hypot(dx, dy)
-                if dist > R:
-                    row.append(UI["card"])
-                    continue
-                hue = (math.atan2(-dy, dx) / (2 * math.pi)) % 1.0
-                row.append(rgb_to_hex(*colorsys.hsv_to_rgb(hue, dist / R, 1.0)))
-            rows.append("{" + " ".join(row) + "}")
-        img.put(" ".join(rows))
-        self.wheel_img = img
-        c.create_image(cx, cy, image=img, tags="wheel")
-        c.create_oval(cx - R, cy - R, cx + R, cy + R, outline=UI["border"], width=max(2, int(2 * u)))
+        pad = 12 * u
+        self.img(14 * u, y, shape(w - 28 * u, d + 2 * pad, 16 * u, UI["card"]))
+        cx, cy = w / 2, y + pad + R
+        self.img(cx - R, cy - R, color_wheel(d, UI["border"], 2.0 * u), "wheel")
         self.wheel_geo = (cx, cy, R)
         # Markierung auf der aktuellen Farbe
-        hh, ss, _ = colorsys.rgb_to_hsv(*hex_to_rgb(base_color(self.n.settings.get("color", "Lila"))))
-        mr = 8 * u
-        self.marker = c.create_oval(0, 0, mr * 2, mr * 2, outline="#ffffff", width=max(2, int(2.5 * u)),
-                                    fill=base_color(self.n.settings.get("color", "Lila")))  # fmt: skip
-        self.marker_r = mr
+        cur = base_color(self.n.settings.get("color", "Lila"))
+        hh, ss, _ = colorsys.rgb_to_hsv(*hex_to_rgb(cur))
+        self.marker_d = int(20 * u)
+        self.cur_marker = self.marker_img(cur)  # Referenz halten, sonst raeumt Python das Bild weg
+        self.marker = self.img(0, 0, self.cur_marker, "marker")
         self.move_marker(cx + math.cos(hh * 2 * math.pi) * ss * R, cy - math.sin(hh * 2 * math.pi) * ss * R)
-        for tag in ("wheel",):
+        for tag in ("wheel", "marker"):
             c.tag_bind(tag, "<Button-1>", lambda e: self.pick(e, False))
-        c.tag_bind(self.marker, "<Button-1>", lambda e: self.pick(e, False))
         c.bind("<B1-Motion>", lambda e: self.pick(e, False) if self.dragging else None)
         c.bind("<ButtonRelease-1>", lambda e: self.pick(e, True) if self.dragging else None)
-        return y + d + 2 * card_pad + 8 * u
+        return y + d + 2 * pad + 10 * u
+
+    def marker_img(self, col):
+        md = self.marker_d
+        return shape(md, md, md / 2, col, border="#ffffff", bw=3.0 * self.u, cache=False)
 
     def move_marker(self, x, y):
-        r = self.marker_r
-        self.c.coords(self.marker, x - r, y - r, x + r, y + r)
+        md = self.marker_d
+        self.c.coords(self.marker, round(x - md / 2), round(y - md / 2))
         self.c.tag_raise(self.marker)
 
     def pick(self, e, release):
@@ -488,35 +593,40 @@ class FancyMenu:
         hue = (math.atan2(-dy, dx) / (2 * math.pi)) % 1.0
         col = rgb_to_hex(*colorsys.hsv_to_rgb(hue, dist / R, 1.0))
         self.move_marker(cx + dx, cy + dy)
-        self.c.itemconfig(self.marker, fill=col)
+        self.cur_marker = self.marker_img(col)  # Referenz halten
+        self.c.itemconfig(self.marker, image=self.cur_marker)
         self.n.set_bed_color(col, save=release)
 
-    # Oeffnen ------------------------------------------------------------------
+    # Gespeicherte Farben ------------------------------------------------------
     def swatches(self, y):
         """Gespeicherte Farben: + speichert die aktuelle, Klick waehlt, Rechtsklick loescht."""
         u, c, n = self.u, self.c, self.n
         saved = n.settings.get("saved_colors", [])
         current = base_color(n.settings.get("color", "Lila"))
-        d, gap = 24 * u, 8 * u
-        x = 18 * u
-        # Plus-Knopf
-        pbg = c.create_oval(x, y, x + d, y + d, fill=UI["tile"], outline=UI["border"], tags="addcol")
-        c.create_text(x + d / 2, y + d / 2 - 1, text="+", fill=UI["text"], font=("Segoe UI", 12, "bold"), tags="addcol")
-        self.hover("addcol", pbg, UI["tile"], UI["card_hover"])
+        d, gap = 26 * u, 8 * u
+        x = 16 * u
+        normal = shape(d, d, d / 2, UI["tile"], border=UI["border"], bw=1.2 * u)
+        hot = shape(d, d, d / 2, UI["card_hover"], border="#8f89ff", bw=1.2 * u)
+        pbg = self.img(x, y, normal, "addcol")
+        self.icon(x + d / 2, y + d / 2, "add", "+", UI["text"], 9, "addcol")
+        self.hover("addcol", pbg, normal, hot)
         c.tag_bind("addcol", "<Button-1>", lambda e: self.save_color())
         x += d + gap
         for i, col in enumerate(saved[:MAX_SAVED_COLORS]):
             tag = f"sw{i}"
             sel = col.lower() == current.lower()
-            c.create_oval(x, y, x + d, y + d, fill=col, outline="#ffffff" if sel else UI["border"],
-                          width=max(2, int(2.5 * u)) if sel else 1, tags=tag)  # fmt: skip
+            if sel:
+                im = shape(d, d, d / 2, col, border="#ffffff", bw=2.5 * u)
+            else:
+                im = shape(d, d, d / 2, col, border=shade(col, -0.2), bw=1.0 * u)
+            self.img(x, y, im, tag)
             c.tag_bind(tag, "<Button-1>", lambda e, col=col: self.use_color(col))
             c.tag_bind(tag, "<Button-3>", lambda e, i=i: self.delete_color(i))
             x += d + gap
         if not saved:
             c.create_text(x, y + d / 2, text="Farbe mit + speichern", anchor="w", fill=UI["muted"],
-                          font=("Segoe UI", 8))  # fmt: skip
-        return y + d + 12 * u
+                          font=(self.font_text, 8))  # fmt: skip
+        return y + d + 14 * u
 
     def save_color(self):
         n = self.n
@@ -550,12 +660,13 @@ class FancyMenu:
 
         self._reopen_job = self.n.root.after(1, do)
 
+    # Oeffnen ------------------------------------------------------------------
     def open(self, x, y, exact=False):
         self.close()
         self.pos = (x, y)
         n, u = self.n, self.u
         self.dragging = False
-        self.w = w = int(244 * u)
+        self.w = w = int(248 * u)
         win = tk.Toplevel(n.root)
         win.overrideredirect(True)
         win.attributes("-topmost", True)
@@ -566,42 +677,53 @@ class FancyMenu:
         # Kopf
         yy = 16 * u
         if n.mode == "home":
-            status = "schläft im Körbchen  z z z" if n.arrived else "läuft zum Körbchen …"
+            status = "schläft im Körbchen  ·  z z z" if n.arrived else "läuft zum Körbchen …"
         else:
             status = "folgt deiner Maus"
-        c.create_text(16 * u, yy, text="Oneko", anchor="nw", fill=UI["text"], font=("Segoe UI", 14, "bold"))
-        c.create_text(16 * u, yy + 26 * u, text=status, anchor="nw", fill=UI["muted"], font=("Segoe UI", 9))
+        c.create_text(18 * u, yy, text="Oneko", anchor="nw", fill=UI["text"], font=(self.font, 15, "bold"))
+        c.create_text(18 * u, yy + 28 * u, text=status, anchor="nw", fill=UI["muted"], font=(self.font_text, 9))
         # Schliessen-Knopf oben rechts
-        cs = 28 * u
+        cs = 30 * u
         bx, by = w - 14 * u - cs, 14 * u
-        cbg = rrect(c, bx, by, bx + cs, by + cs, 9 * u, fill=UI["tile"], tags="close")
-        c.create_text(bx + cs / 2, by + cs / 2, text="✕", fill=UI["text"], font=("Segoe UI Symbol", 10), tags="close")
-        self.hover("close", cbg, UI["tile"], UI["card_hover"])
+        cn = shape(cs, cs, 10 * u, UI["tile"])
+        ch = shape(cs, cs, 10 * u, UI["card_hover"], border=UI["border"], bw=1.0 * u)
+        cbg = self.img(bx, by, cn, "close")
+        self.icon(bx + cs / 2, by + cs / 2, "close", "✕", UI["text"], 9, "close")
+        self.hover("close", cbg, cn, ch)
         c.tag_bind("close", "<Button-1>", lambda e: self.close())
-        yy += 54 * u
+        yy += 58 * u
 
         # Hauptknopf mit Verlauf
         home = n.mode == "home"
-        ph = 40 * u
-        self.gradient_pill(14 * u, yy, w - 14 * u, yy + ph, "main")
-        c.create_text(w / 2, yy + ph / 2, text=("➜   KOMM MIT" if home else "☾   AB INS KÖRBCHEN"),
-                      fill="#ffffff", font=("Segoe UI", 10, "bold"), tags="main")  # fmt: skip
+        pw, ph = w - 28 * u, 42 * u
+        mn = shape(pw, ph, ph / 2, None, grad=(UI["accent1"], UI["accent2"]))
+        mh = shape(pw, ph, ph / 2, None, grad=(mix(UI["accent1"], "#ffffff", 0.2), mix(UI["accent2"], "#ffffff", 0.2)))
+        mbg = self.img(14 * u, yy, mn, "main")
+        label = "KOMM MIT" if home else "AB INS KÖRBCHEN"
+        f = tkfont.Font(family=self.font, size=10, weight="bold")
+        iw = 16 * u
+        total = iw + 8 * u + f.measure(label)
+        sx = w / 2 - total / 2
+        self.icon(sx + iw / 2, yy + ph / 2, "go" if home else "moon", "➜" if home else "☾", "#ffffff", 10, "main")
+        c.create_text(sx + iw + 8 * u, yy + ph / 2, text=label, anchor="w", fill="#ffffff", font=f, tags="main")
+        self.main_font = f
+        self.hover("main", mbg, mn, mh)
         c.tag_bind("main", "<Button-1>", lambda e: self.run(n.go_follow if home else n.go_home))
-        yy += ph + 12 * u
+        yy += ph + 14 * u
 
-        yy = self.row(yy, "✥", "Bett verschieben", n.start_move_bed)
-        yy = self.row(yy, "↺", "Zurück nach oben rechts", n.reset_bed)
+        yy = self.row(yy, "move", "✥", "Bett verschieben", n.start_move_bed)
+        yy = self.row(yy, "reset", "↺", "Zurück nach oben rechts", n.reset_bed)
 
-        c.create_text(18 * u, yy + 6 * u, text="B E T T - F A R B E", anchor="w", fill=UI["muted"],
-                      font=("Segoe UI", 8, "bold"))  # fmt: skip
-        yy = self.wheel(yy + 16 * u)
+        c.create_text(18 * u, yy + 8 * u, text="BETT-FARBE", anchor="w", fill=UI["muted"],
+                      font=(self.font_text, 8, "bold"))  # fmt: skip
+        yy = self.wheel(yy + 18 * u)
         yy = self.swatches(yy)
 
         c.create_line(18 * u, yy, w - 18 * u, yy, fill="#3a3690")
-        yy = self.row(yy + 8 * u, "✕", "Beenden", n.root.destroy, danger=True)
+        yy = self.row(yy + 10 * u, "power", "✕", "Beenden", n.root.destroy, danger=True)
         h = int(yy + 8 * u)
 
-        # Hintergrund-Verlauf ganz nach hinten
+        # Hintergrund-Verlauf ganz nach hinten (waagerechte Linien sind nicht pixelig)
         for i in range(0, h, 2):
             line = c.create_line(0, i, w, i, fill=mix(UI["bg_top"], UI["bg_bottom"], i / h), width=2)
             c.tag_lower(line)
