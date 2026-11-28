@@ -1,0 +1,23 @@
+# Oneko für Windows
+
+Eine kleine Pixel-Katze, die deinem Mauszeiger über den Desktop folgt.
+
+- Läuft der Maus hinterher, sitzt, putzt sich und schläft ein, wenn du die Maus nicht bewegst
+- Eigenes Körbchen: Rechtsklick → „Geh in dein Bett“, dort schläft sie, bis du sie mit „Komm mit“ wieder holst
+- Körbchen verschiebbar, 6 Farben, Position wird gespeichert
+- Versteckt sich automatisch bei Vollbild-Spielen und bei Roblox
+- Mehrere Monitore und Windows-Skalierung werden unterstützt
+- Nur Python-Standardbibliothek, keine Installation von Paketen nötig
+
+## Starten
+
+1. Python 3 installieren (python.org oder Microsoft Store, Haken bei „Add Python to PATH“)
+2. Doppelklick auf `oneko.pyw`
+
+Anleitung auf Deutsch: [LIES MICH.txt](LIES%20MICH.txt)
+
+## Danke
+
+Katzen-Bild `oneko.gif` und das Verhalten der Katze stammen aus
+[adryd325/oneko.js](https://github.com/adryd325/oneko.js) (MIT-Lizenz), das wiederum auf dem
+klassischen „Neko“-Programm basiert.

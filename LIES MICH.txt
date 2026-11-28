@@ -1,0 +1,33 @@
+Oneko - eine kleine Katze, die deiner Maus folgt
+================================================
+
+1. Python installieren (kostenlos)
+   - python.org -> Downloads, oder im Microsoft Store "Python" suchen.
+   - Beim Installieren den Haken "Add Python to PATH" setzen.
+
+2. Diesen Ordner irgendwo hin entpacken, z. B. nach Dokumente\Oneko.
+   oneko.pyw und oneko.gif muessen im selben Ordner bleiben!
+
+3. Starten: Doppelklick auf oneko.pyw.
+
+4. Verknuepfung auf dem Desktop (optional):
+   Rechtsklick auf oneko.pyw -> "Weitere Optionen anzeigen"
+   -> "Senden an" -> "Desktop (Verknuepfung erstellen)".
+   Ab dann reicht ein Doppelklick auf dem Desktop.
+
+Rechtsklick auf die Katze:
+  - "Geh in dein Bett": sie rennt zu ihrem Koerbchen (am Anfang oben
+    rechts) und schlaeft dort, bis du sie wieder holst.
+  - "Bett verschieben": das Bett klebt an der Maus, Linksklick stellt
+    es ab. Die Position wird gespeichert.
+  - "Komm mit": sie wacht auf und folgt wieder deiner Maus.
+  - "Beenden": Programm schliessen.
+
+Rechtsklick aufs Bett: verschieben, Farbe aendern (Lila, Blau, Rosa,
+Gruen, Orange, Grau), zurueck nach oben rechts, Katze rufen.
+
+Die Katze versteckt sich automatisch, wenn ein Spiel im Vollbild
+laeuft oder Roblox vorne ist. Einstellungen stehen ganz oben in
+oneko.pyw (mit einem Texteditor oeffnen).
+
+Katzenbild: oneko.gif aus github.com/adryd325/oneko.js (MIT-Lizenz).
