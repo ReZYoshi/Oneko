@@ -56,7 +56,8 @@ schlafen geht oder du es verschiebst.
 Katze anpassen (im selben Menue):
   - Fellmuster: unter "AUSSEHEN" eine der kleinen Katzen anklicken -
     Einfarbig, Tiger (Streifen, heller Bauch), Flecken (zweifarbig wie
-    eine Hauskatze: Kopf und Ruecken farbig, Bauch und Pfoten weiss) oder
+    eine Hauskatze: Kopf und Ruecken farbig, Bauch und Pfoten weiss),
+    Punkte (gepunktetes Fell) oder
     Siam (dunkle Ohren, Pfoten und Schwanz).
   - Bei "FARBE" auf "Fell" umschalten: Farbkreis, Pipette und
     gespeicherte Farben faerben jetzt das Fell (Mitte vom Kreis = weiss).

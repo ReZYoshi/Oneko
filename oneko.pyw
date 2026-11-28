@@ -705,7 +705,7 @@ def color_wheel(d, border, bw):
 # Richtung der Fell-Pixel), Abstand zur Mitte und Hoehe im Bild. Oben ist bei
 # fast allen Posen Kopf und Ruecken, unten Bauch und Pfoten - daran haengen die
 # Muster, damit sie in jeder Pose an der richtigen Stelle sitzen.
-PATTERNS = [("none", "Einfarbig"), ("tabby", "Tiger"), ("spots", "Flecken"), ("points", "Siam")]
+PATTERNS = [("none", "Einfarbig"), ("tabby", "Tiger"), ("spots", "Flecken"), ("dots", "Punkte"), ("points", "Siam")]
 DEFAULT_PATTERN_COLOR = "#c8762e"
 _SHEET_PX = {}
 _PATTERN_RUNS = {}
@@ -759,6 +759,31 @@ def _pattern_class(pattern, along, across, r, lx, ly, ny):
     if pattern == "points":
         return max(0, min(3, round((r - 0.5) / 0.4 * 3)))
     return 0
+
+
+def _dots(fur, cx, cy, ca, sa, dmax):
+    """Gepunktetes Fell: kleine runde Punkte auf einem verwackelten Raster
+    entlang der Koerper-Achse. Jeder Punkt ist ein fester 2x2-Pixel-Stempel,
+    damit er in jeder Drehung sauber aussieht. Punkte kleben nie direkt am
+    Umriss (sonst sehen sie aus wie Augen) und Reste < 3 Pixel fallen weg."""
+    inner = {p for p in fur if all((p[0] + dx, p[1] + dy) in fur for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
+    cls = dict.fromkeys(fur, 0)
+    step, n = 4.3, int(dmax / 4.3) + 2
+    dot = ((0, 0), (1, 0), (0, 1), (1, 1))
+    for i in range(-n, n + 1):
+        for j in range(-n, n + 1):
+            jx = (_noise(i + 0.5, j + 0.5, 11) - 0.5) * 2.4
+            jy = (_noise(i + 0.5, j + 0.5, 12) - 0.5) * 2.4
+            al = i * step + jx + (step / 2 if j % 2 else 0)  # versetzte Reihen
+            ac = j * step * 0.9 + jy
+            x0 = round(cx + al * ca - ac * sa)
+            y0 = round(cy + al * sa + ac * ca)
+            pix = [(x0 + dx, y0 + dy) for dx, dy in dot]
+            pix = [p for p in pix if p in inner]
+            if len(pix) >= 3:
+                for p in pix:
+                    cls[p] = 1
+    return cls
 
 
 def _smooth(cls, fur, passes, thin):
@@ -818,7 +843,9 @@ def pattern_runs(sheet, pattern):
                     along, across = dx * ca + dy * sa, -dx * sa + dy * ca
                     cls[(x, y)] = _pattern_class(pattern, along, across, math.hypot(dx, dy) / dmax,
                                                  x - tx * 32, y - ty * 32, (y - ytop) / yh)  # fmt: skip
-                if pattern == "spots":
+                if pattern == "dots":
+                    cls = _dots(set(fur), cx, cy, ca, sa, dmax)
+                elif pattern == "spots":
                     cls = _smooth(cls, fur, 2, thin=False)
                 elif pattern == "tabby":
                     cls = _smooth(cls, fur, 1, thin=True)
