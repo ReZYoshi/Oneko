@@ -10,7 +10,7 @@ Eine kleine Pixel-Katze, die deinem Mauszeiger über den Desktop folgt.
 - Adaptiv-Tempo: weit weg von der Maus rennt sie schneller
 - Namensschild: Maus kurz über die Katze halten zeigt ihren Namen
 - Spielmaus: liegt neben dem Bett; die Katze holt sie, haut sie ein paar Mal mit der Pfote weg, jagt hinterher und bringt sie danach zurück
-- Futternapf neben dem Bett: Klick füllt ihn, alle 5 Minuten geht sie fressen; ist er leer, miaut sie
+- Futternapf neben dem Bett: Klick füllt ihn, alle 5 Minuten geht sie fressen (auch aus dem Körbchen heraus); ist er leer, miaut sie; der Füllstand bleibt gespeichert
 - Geheimtipp: `#hammer` im Namen gibt dir einen Gummihammer (wird im Namen nicht angezeigt)
 - Menü mit Startseite (Körbchen, Spielen, Füttern, Hammer) und eigener Einstellungs-Seite
 - Update-Knopf im Menü: lädt neue Versionen direkt von GitHub (`version.txt` + `VERSION` in `oneko.pyw` hochzählen)

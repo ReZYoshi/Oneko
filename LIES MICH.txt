@@ -27,6 +27,9 @@ Rechtsklick auf die Katze oeffnet das Menue (Startseite):
   - "Fuettern": fuellt den Napf neben dem Bett (reicht fuer 5 Mahlzeiten).
     Alle 5 Minuten geht sie fressen. Ist der Napf leer, sitzt sie davor
     und miaut, bis du ihn fuellst (auch Linksklick auf den Napf geht).
+    Schlaeft sie im Koerbchen, steht sie ab und zu auf, frisst und legt
+    sich wieder hin (bei leerem Napf schlaeft sie einfach weiter).
+    Wie viel im Napf ist, bleibt auch nach dem Beenden gespeichert.
   - "Einstellungen": Bett, Aussehen und Bewegung, sortiert.
   - "Beenden": Programm schliessen.
   - "Bett verschieben" (in den Einstellungen): das Bett klebt an der Maus,
@@ -41,7 +44,7 @@ Hammer an- und ausschalten.
 Streicheln: Wenn die Katze still sitzt oder im Korb schlaeft, mit der
 Maus ein paar Mal schnell hin und her ueber sie wischen -> Herzchen!
 
-Rechtsklick aufs Bett oeffnet gleich die Einstellungen: verschieben, Farbe
+Rechtsklick aufs Bett oeffnet das Menue; unter "Einstellungen": verschieben, Farbe
 mit dem Farbkreis aussuchen, zurueck nach oben rechts.
 Pipette (Stift oben rechts am Farbkreis): Linksklick irgendwo auf den
 Bildschirm nimmt diese Farbe fuers Bett (beliebig oft), Rechtsklick/Esc

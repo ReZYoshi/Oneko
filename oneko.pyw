@@ -1725,7 +1725,13 @@ class FancyMenu:
             c.tag_lower(line)
         c.config(height=h)
         if not new:
+            # z. B. Startseite -> Einstellungen: groesser geworden, also so weit
+            # hochschieben, dass alles im Bildschirm bleibt
             px, py = self.pos
+            wa = work_area(int(px + w / 2), int(py)) or (0, 0, n.root.winfo_screenwidth(), n.root.winfo_screenheight())
+            px = max(wa[0] + 4, min(px, wa[2] - w - 4))
+            py = max(wa[1] + 4, min(py, wa[3] - h - 4))
+            self.pos = (px, py)
             win.geometry(f"{w}x{h}+{int(px)}+{int(py)}")
             self.rect = (int(px), int(py), int(px) + w, int(py) + h)
             return
@@ -2155,7 +2161,7 @@ class Neko:
         if self.moving_bed:
             self.drop_bed()
             return
-        self.fancy_menu.open(e.x_root, e.y_root, page="settings")
+        self.fancy_menu.open(e.x_root, e.y_root)  # immer erst die Startseite
 
     # Bett verschieben: Bett klebt an der Maus, Linksklick stellt es ab
     def start_move_bed(self):
@@ -2726,10 +2732,24 @@ class Neko:
         return self.root.winfo_pointerxy()
 
     def check_activities(self, now):
-        if self.mode != "follow" or self.moving_bed:
-            self.next_feed = max(self.next_feed, now + 60)  # schlaeft: Hunger wartet
+        if self.moving_bed:
+            self.next_feed = max(self.next_feed, now + 60)
             if self.activity:
                 self.end_activity()
+            return
+        if self.mode == "home":
+            # Im Koerbchen: ab und zu aufstehen, zum Napf, fressen, zurueck ins Bett
+            if self.activity == "eat":
+                return  # frisst gerade, danach laeuft sie von selbst zurueck
+            if self.activity:
+                self.end_activity()
+            if not self.arrived:
+                self.next_feed = max(self.next_feed, now + FEED_EVERY)  # erst mal schlafen
+            elif now >= self.next_feed:
+                self.next_feed = now + FEED_EVERY
+                if int(self.settings.get("food", FOOD_MAX)) > 0:  # leerer Napf: weiterschlafen
+                    self.arrived = False
+                    self.start_activity("eat")
             return
         if self.activity is None and now >= self.next_feed:
             self.next_feed = now + FEED_EVERY
